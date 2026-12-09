@@ -181,7 +181,7 @@ test('Predefined reduction demonstrations progress cleanly through staged phases
   const pilon = ORTHOPAEDIC_FRACTURE_CATALOG.find((f) => f.id === 'fx-ankle-pilon-43c3');
   assert.ok(pilon);
   const frags = getAllFragmentsForFracture(pilon);
-  assert.equal(REDUCTION_MANEUVER_PRESETS.length, 2);
+  assert.equal(REDUCTION_MANEUVER_PRESETS.length, 3);
 
   for (const preset of REDUCTION_MANEUVER_PRESETS) {
     const start = evaluateReductionManeuverAtTime(frags, preset.id, 0);

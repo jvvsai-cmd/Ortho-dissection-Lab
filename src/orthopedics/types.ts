@@ -29,7 +29,7 @@ export type ViewProjection = 'ap' | 'pa' | 'lateral';
 
 export type DisplayMode = 'bone' | 'xray';
 
-export type AppSection = 'studio' | 'skeleton' | 'dissection' | 'operative' | 'reference';
+export type AppSection = 'studio' | 'catalog' | 'dissection' | 'operative';
 
 export type MetricStatus = 'normal' | 'disrupted' | 'abnormal';
 

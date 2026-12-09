@@ -2,9 +2,11 @@ import { useEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { performanceTelemetry } from './assetManifest';
 import {
   blenderToThreePoint,
   buildStructureGeometry,
@@ -17,6 +19,16 @@ import {
   buildZAnatomyNvGeometry,
   matchDangerIdsToOverlayIds,
 } from './neurovascularLoader';
+import {
+  buildPackNvSkinRig,
+  buildVesselLoopGroup,
+  computeSegmentPoseTransforms,
+  deformNvMeshVertices,
+} from './neurovascularKinematics';
+import type {
+  PackNvSkinRig,
+  VesselRetractionSpec,
+} from './neurovascularKinematics';
 import { sampleIncisionCurve } from './surgicalIncisions';
 import type { ApproachIncisionSpec } from './surgicalIncisions';
 import {
@@ -35,10 +47,11 @@ import type {
 } from './fractureMeshSplitter';
 import type { OrthopaedicFracturePattern } from './fractureCatalog';
 import { getImplantDefinitionById } from './implantCatalog';
-import type { PlacedImplantInstance } from './implantCatalog';
+import type { ImplantTransformDelta, PlacedImplantInstance } from './implantCatalog';
 import {
   applyPolyaxialOffsets,
   buildActiveHoleInstrumentGroup,
+  buildExternalFixatorGroup,
   buildImNailingStageInstrumentsGroup,
   buildIntramedullaryNailGroup,
   buildLockingPlateGroup,
@@ -46,6 +59,7 @@ import {
   buildScrewOrWireGroup,
   buildSurgicalInstrumentGroup,
   extractBoneGeometryData,
+  raycastBoneTriangles,
   solveImplantPlacement,
 } from './implantGeometry';
 import type {
@@ -71,7 +85,7 @@ import type {
 
 export type DissectionDisplayMode = 'normal' | 'xray' | 'ghost';
 export type DissectionStageTheme = 'theatre' | 'clinical';
-export type DissectionCursorMode = 'inspect' | 'peel';
+export type DissectionCursorMode = 'inspect' | 'pan' | 'peel';
 
 export interface CameraRequest {
   position: [number, number, number];
@@ -96,6 +110,7 @@ export interface SurgicalDissectionViewerProps {
   peeledIds: readonly string[];
   ghostedIds: readonly string[];
   retracted: readonly MuscleRetractionSpec[];
+  vesselRetractions?: readonly VesselRetractionSpec[];
   highlightedIds: readonly string[];
   dangerNeurovascularIds: readonly string[];
   selectedId: string | null;
@@ -116,6 +131,7 @@ export interface SurgicalDissectionViewerProps {
   placedImplants?: readonly PlacedImplantInstance[];
   selectedImplantId?: string | null;
   selectedHoleId?: string | null;
+  implantGizmoMode?: 'off' | 'translate' | 'rotate';
   activeHoleInstrument?: ActiveHoleInstrumentState | null;
   imNailingOverlay?: {
     session: ImNailingSessionState;
@@ -136,6 +152,11 @@ export interface SurgicalDissectionViewerProps {
   onSelectStructure: (id: string | null) => void;
   onSelectFragment?: (fragmentId: string | null) => void;
   onSelectImplant?: (instanceId: string | null) => void;
+  onTransformImplantDelta?: (
+    instanceId: string,
+    nextDelta: ImplantTransformDelta,
+    commit: boolean,
+  ) => void;
   onHoverStructure: (id: string | null) => void;
   onPeelStructure: (id: string) => void;
   onDoubleClickStructure?: (id: string) => void;
@@ -161,6 +182,8 @@ interface NeurovascularMeshRecord {
   material: THREE.MeshStandardMaterial;
   baseColor: THREE.Color;
   baseEmissive: THREE.Color;
+  localPositionArray: Float32Array;
+  posedCentroid: [number, number, number];
 }
 
 interface FractureFragmentRecord {
@@ -255,6 +278,7 @@ export function SurgicalDissectionViewer({
   peeledIds,
   ghostedIds,
   retracted,
+  vesselRetractions,
   highlightedIds,
   dangerNeurovascularIds,
   selectedId,
@@ -275,6 +299,7 @@ export function SurgicalDissectionViewer({
   placedImplants,
   selectedImplantId = null,
   selectedHoleId = null,
+  implantGizmoMode = 'off',
   activeHoleInstrument = null,
   imNailingOverlay = null,
   translucentCanalBone = false,
@@ -291,6 +316,7 @@ export function SurgicalDissectionViewer({
   onSelectStructure,
   onSelectFragment,
   onSelectImplant,
+  onTransformImplantDelta,
   onHoverStructure,
   onPeelStructure,
   onDoubleClickStructure,
@@ -304,6 +330,7 @@ export function SurgicalDissectionViewer({
     onSelectStructure,
     onSelectFragment,
     onSelectImplant,
+    onTransformImplantDelta,
     onHoverStructure,
     onPeelStructure,
     onDoubleClickStructure,
@@ -314,6 +341,7 @@ export function SurgicalDissectionViewer({
     onSelectStructure,
     onSelectFragment,
     onSelectImplant,
+    onTransformImplantDelta,
     onHoverStructure,
     onPeelStructure,
     onDoubleClickStructure,
@@ -324,20 +352,36 @@ export function SurgicalDissectionViewer({
   const cursorModeRef = useRef<DissectionCursorMode>(cursorMode);
   cursorModeRef.current = cursorMode;
 
+  const angleDegRef = useRef<number>(angleDeg);
+  angleDegRef.current = angleDeg;
+
   const trackedIdRef = useRef<string | null>(selectedId ?? hoveredId);
   trackedIdRef.current = selectedId ?? hoveredId;
+
+  const placedImplantsRef = useRef<readonly PlacedImplantInstance[] | undefined>(placedImplants);
+  placedImplantsRef.current = placedImplants;
+  const selectedImplantIdRef = useRef<string | null>(selectedImplantId);
+  selectedImplantIdRef.current = selectedImplantId;
 
   const sceneStateRef = useRef<{
     renderer: THREE.WebGLRenderer;
     scene: THREE.Scene;
     camera: THREE.PerspectiveCamera;
     controls: OrbitControls;
+    transformControls: TransformControls;
+    gizmoProxy: THREE.Object3D;
+    gizmoDragging: boolean;
+    gizmoStartDelta: ImplantTransformDelta | null;
+    gizmoStartPos: THREE.Vector3;
+    gizmoStartEuler: THREE.Euler;
     keyLight: THREE.DirectionalLight;
     sceneGraph: SurgicalSceneGraphManager;
     floorGrid: THREE.GridHelper | null;
     clipPlanes: [THREE.Plane, THREE.Plane, THREE.Plane];
     structures: Map<string, StructureMeshRecord>;
     neurovascular: Map<string, NeurovascularMeshRecord>;
+    nvSkinRig: PackNvSkinRig | null;
+    vesselLoopsGroup: THREE.Group;
     fractureBones: Map<string, FracturedBoneRecord>;
     fractureFragments: Map<string, FractureFragmentRecord>;
     packBounds: THREE.Box3;
@@ -392,6 +436,7 @@ export function SurgicalDissectionViewer({
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
+    renderer.domElement.style.touchAction = 'none';
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
     if (canvasRef) {
@@ -406,8 +451,8 @@ export function SurgicalDissectionViewer({
     scene.environment = envTarget.texture;
     scene.environmentIntensity = 0.72;
 
-    const camera = new THREE.PerspectiveCamera(36, width / height, 0.01, 25);
-    let currentShiftRatio = 0.12;
+    const camera = new THREE.PerspectiveCamera(36, width / height, 0.005, 40);
+    let currentShiftRatio = 0;
     const applyCameraFraming = (w: number, h: number, shiftRatio = currentShiftRatio) => {
       currentShiftRatio = shiftRatio;
       camera.aspect = w / h;
@@ -419,14 +464,21 @@ export function SurgicalDissectionViewer({
       }
       camera.updateProjectionMatrix();
     };
-    applyCameraFraming(width, height, 0.12);
+    applyCameraFraming(width, height, 0);
     camera.position.set(-0.62, 0.96, 0.56);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.08;
-    controls.minDistance = 0.08;
-    controls.maxDistance = 4.5;
+    controls.enablePan = true;
+    controls.screenSpacePanning = true;
+    controls.panSpeed = 1.35;
+    controls.rotateSpeed = 0.92;
+    controls.zoomSpeed = 1.15;
+    controls.minDistance = 0.03;
+    controls.maxDistance = 14.0;
+    controls.minPolarAngle = 0;
+    controls.maxPolarAngle = Math.PI;
     controls.target.set(-0.08, 0.88, 0);
 
     // Surgical theatre 3-point lighting with warm/cool temperature separation
@@ -457,6 +509,10 @@ export function SurgicalDissectionViewer({
     // Modular 8-Layer Surgical Scene Graph (Phase 2 Architecture)
     const sceneGraph = new SurgicalSceneGraphManager();
     scene.add(sceneGraph.sceneRoot);
+
+    const vesselLoopsGroup = new THREE.Group();
+    vesselLoopsGroup.name = 'surgical-vessel-loops-root';
+    sceneGraph.anatomySpaceRoot.add(vesselLoopsGroup);
 
     const floorGrid = createSubtleFloorGrid(true);
     floorGrid.position.y = 0;
@@ -513,14 +569,23 @@ export function SurgicalDissectionViewer({
       } else {
         const nvRec = state.neurovascular.get(trackedId);
         if (nvRec && nvRec.mesh.visible) {
-          nvRec.mesh.updateWorldMatrix(true, false);
-          if (!nvRec.mesh.geometry.boundingBox) {
-            nvRec.mesh.geometry.computeBoundingBox();
-          }
-          if (nvRec.mesh.geometry.boundingBox && !nvRec.mesh.geometry.boundingBox.isEmpty()) {
-            nvRec.mesh.geometry.boundingBox.getCenter(anchorWorldVec);
-            anchorWorldVec.applyMatrix4(nvRec.mesh.matrixWorld);
+          if (nvRec.posedCentroid) {
+            anchorWorldVec.set(
+              nvRec.posedCentroid[0],
+              nvRec.posedCentroid[1],
+              nvRec.posedCentroid[2],
+            );
             found = true;
+          } else {
+            nvRec.mesh.updateWorldMatrix(true, false);
+            if (!nvRec.mesh.geometry.boundingBox) {
+              nvRec.mesh.geometry.computeBoundingBox();
+            }
+            if (nvRec.mesh.geometry.boundingBox && !nvRec.mesh.geometry.boundingBox.isEmpty()) {
+              nvRec.mesh.geometry.boundingBox.getCenter(anchorWorldVec);
+              anchorWorldVec.applyMatrix4(nvRec.mesh.matrixWorld);
+              found = true;
+            }
           }
         }
       }
@@ -559,9 +624,22 @@ export function SurgicalDissectionViewer({
       }
     };
 
+    let lastFrameStamp = 0;
+    let smoothedFps: number | null = null;
+    let lastTelemetryPush = 0;
+
     const renderFrame = (now: number) => {
       rafId = null;
       if (isDisposed) return;
+
+      if (lastFrameStamp > 0) {
+        const dt = now - lastFrameStamp;
+        if (dt > 4 && dt < 250) {
+          const instantFps = 1000 / dt;
+          smoothedFps = smoothedFps === null ? instantFps : smoothedFps * 0.8 + instantFps * 0.2;
+        }
+      }
+      lastFrameStamp = now;
 
       let needsMore = false;
 
@@ -589,6 +667,15 @@ export function SurgicalDissectionViewer({
 
       renderer.render(scene, camera);
       emitTrackedAnchor();
+
+      if (now - lastTelemetryPush > 450) {
+        lastTelemetryPush = now;
+        performanceTelemetry.recordRendererStats({
+          fps: smoothedFps,
+          geometries: renderer.info.memory.geometries,
+          materials: renderer.info.memory.textures + (sceneStateRef.current?.structures.size ?? 0),
+        });
+      }
 
       if (needsMore && !isDisposed) {
         rafId = window.requestAnimationFrame(renderFrame);
@@ -646,7 +733,7 @@ export function SurgicalDissectionViewer({
     let lastHovered: string | null = null;
 
     interface PickHit {
-      kind: 'fragment' | 'neurovascular' | 'structure';
+      kind: 'implant' | 'fragment' | 'neurovascular' | 'structure';
       id: string;
     }
 
@@ -654,6 +741,7 @@ export function SurgicalDissectionViewer({
       const state = sceneStateRef.current;
       if (!state) return null;
       const pickables = state.sceneGraph.getPickableObjects([
+        'implants',
         'fractureFragments',
         'skeletal',
         'neurovascular',
@@ -667,7 +755,7 @@ export function SurgicalDissectionViewer({
       pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(pointer, camera);
 
-      const hits = raycaster.intersectObjects(pickables, false);
+      const hits = raycaster.intersectObjects(pickables, true);
       for (const hit of hits) {
         const obj = hit.object;
         if (!obj.visible) continue;
@@ -679,6 +767,8 @@ export function SurgicalDissectionViewer({
           }
         }
         if (clipped) continue;
+        const impId = obj.userData.implantInstanceId as string | undefined;
+        if (impId) return { kind: 'implant', id: impId };
         const fragId = obj.userData.fragmentId as string | undefined;
         if (fragId) return { kind: 'fragment', id: fragId };
         const nvid = obj.userData.neurovascularId as string | undefined;
@@ -695,11 +785,16 @@ export function SurgicalDissectionViewer({
     };
 
     const handlePointerUp = (e: PointerEvent) => {
+      if (sceneStateRef.current?.gizmoDragging) return;
       const moved = Math.hypot(e.clientX - downX, e.clientY - downY);
       if (moved > 5) return;
       const hit = getPickHit(e.clientX, e.clientY);
       if (!hit) {
         callbacksRef.current.onSelectStructure(null);
+        return;
+      }
+      if (hit.kind === 'implant') {
+        callbacksRef.current.onSelectImplant?.(hit.id);
         return;
       }
       if (hit.kind === 'fragment') {
@@ -715,6 +810,10 @@ export function SurgicalDissectionViewer({
 
     const handlePointerMove = (e: PointerEvent) => {
       if (e.buttons !== 0 || isSoftwareGl) return;
+      if (cursorModeRef.current === 'pan') {
+        renderer.domElement.style.cursor = 'grab';
+        return;
+      }
       const hit = getPickHit(e.clientX, e.clientY);
       const nextId = hit && hit.kind !== 'fragment' ? hit.id : null;
       if (hit) {
@@ -749,12 +848,54 @@ export function SurgicalDissectionViewer({
       e.preventDefault();
     };
 
+    // Free-space keyboard camera panning (WASD / Arrow keys) when no form input is focused
+    const panRightVec = new THREE.Vector3();
+    const panUpVec = new THREE.Vector3();
+    const panDeltaVec = new THREE.Vector3();
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const targetEl = e.target as HTMLElement | null;
+      if (
+        targetEl &&
+        (targetEl.tagName === 'INPUT' ||
+          targetEl.tagName === 'TEXTAREA' ||
+          targetEl.tagName === 'SELECT' ||
+          targetEl.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const key = e.key.toLowerCase();
+      let dx = 0;
+      let dy = 0;
+      if (key === 'arrowleft' || key === 'a') dx = -1;
+      else if (key === 'arrowright' || key === 'd') dx = 1;
+      else if (key === 'arrowup' || key === 'w') dy = 1;
+      else if (key === 'arrowdown' || key === 's') dy = -1;
+      else return;
+
+      e.preventDefault();
+      camAnim = null;
+      const dist = Math.max(0.06, camera.position.distanceTo(controls.target));
+      const step = dist * 0.085;
+      panRightVec.setFromMatrixColumn(camera.matrixWorld, 0).normalize();
+      panUpVec.setFromMatrixColumn(camera.matrixWorld, 1).normalize();
+      panDeltaVec
+        .set(0, 0, 0)
+        .addScaledVector(panRightVec, dx * step)
+        .addScaledVector(panUpVec, dy * step);
+      camera.position.add(panDeltaVec);
+      controls.target.add(panDeltaVec);
+      controls.update();
+      requestRender();
+    };
+
     renderer.domElement.addEventListener('pointerdown', handlePointerDown);
     renderer.domElement.addEventListener('pointerup', handlePointerUp);
     renderer.domElement.addEventListener('pointermove', handlePointerMove);
     renderer.domElement.addEventListener('pointerleave', handlePointerLeave);
     renderer.domElement.addEventListener('dblclick', handleDoubleClick);
     renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
+    window.addEventListener('keydown', handleKeyDown);
 
     let resizeRafId: number | null = null;
     let pendingWidth = width;
@@ -785,17 +926,100 @@ export function SurgicalDissectionViewer({
     });
     resizeObserver.observe(container);
 
+    // Interactive 3D TransformControls gizmo anchored in anatomySpaceRoot for direct implant manipulation
+    const gizmoProxy = new THREE.Object3D();
+    gizmoProxy.name = 'implant-gizmo-proxy';
+    sceneGraph.anatomySpaceRoot.add(gizmoProxy);
+
+    const transformControls = new TransformControls(camera, renderer.domElement);
+    transformControls.setSpace('local');
+    transformControls.setSize(0.68);
+    const gizmoHelper = transformControls.getHelper();
+    gizmoHelper.visible = false;
+    scene.add(gizmoHelper);
+
+    const computeGizmoDelta = (): ImplantTransformDelta | null => {
+      const st = sceneStateRef.current;
+      if (!st || !st.gizmoStartDelta) return null;
+      const dxMm = (gizmoProxy.position.x - st.gizmoStartPos.x) * 1000;
+      const dyMm = (gizmoProxy.position.y - st.gizmoStartPos.y) * 1000;
+      const dzMm = (gizmoProxy.position.z - st.gizmoStartPos.z) * 1000;
+      const drxDeg = ((gizmoProxy.rotation.x - st.gizmoStartEuler.x) * 180) / Math.PI;
+      const dryDeg = ((gizmoProxy.rotation.y - st.gizmoStartEuler.y) * 180) / Math.PI;
+      const drzDeg = ((gizmoProxy.rotation.z - st.gizmoStartEuler.z) * 180) / Math.PI;
+      const clamp = (v: number, mn: number, mx: number) =>
+        Math.round(Math.max(mn, Math.min(mx, v)) * 10) / 10;
+      return {
+        txMm: clamp(st.gizmoStartDelta.txMm + dxMm, -45, 45),
+        tyMm: clamp(st.gizmoStartDelta.tyMm + dyMm, -45, 45),
+        tzMm: clamp(st.gizmoStartDelta.tzMm + dzMm, -85, 85),
+        rxDeg: clamp(st.gizmoStartDelta.rxDeg + drxDeg, -45, 45),
+        ryDeg: clamp(st.gizmoStartDelta.ryDeg + dryDeg, -45, 45),
+        rzDeg: clamp(st.gizmoStartDelta.rzDeg + drzDeg, -60, 60),
+      };
+    };
+
+    let lastGizmoEmit = 0;
+    transformControls.addEventListener('dragging-changed', (event) => {
+      const dragging = Boolean((event as unknown as { value: boolean }).value);
+      controls.enabled = !dragging;
+      const st = sceneStateRef.current;
+      if (!st) return;
+      st.gizmoDragging = dragging;
+      const activeId = selectedImplantIdRef.current;
+      if (dragging && activeId) {
+        const inst = placedImplantsRef.current?.find((i) => i.instanceId === activeId);
+        st.gizmoStartDelta = inst ? { ...inst.delta } : null;
+        st.gizmoStartPos.copy(gizmoProxy.position);
+        st.gizmoStartEuler.copy(gizmoProxy.rotation);
+      } else if (!dragging && activeId && st.gizmoStartDelta) {
+        const finalDelta = computeGizmoDelta();
+        if (finalDelta) {
+          callbacksRef.current.onTransformImplantDelta?.(activeId, finalDelta, true);
+        }
+        st.gizmoStartDelta = null;
+      }
+      requestRender();
+    });
+
+    transformControls.addEventListener('objectChange', () => {
+      const st = sceneStateRef.current;
+      if (!st || !st.gizmoDragging) return;
+      const activeId = selectedImplantIdRef.current;
+      if (!activeId) return;
+      const now = performance.now();
+      if (now - lastGizmoEmit < 45) return;
+      lastGizmoEmit = now;
+      const liveDelta = computeGizmoDelta();
+      if (liveDelta) {
+        callbacksRef.current.onTransformImplantDelta?.(activeId, liveDelta, false);
+      }
+      requestRender();
+    });
+
+    transformControls.addEventListener('change', () => {
+      requestRender();
+    });
+
     sceneStateRef.current = {
       renderer,
       scene,
       camera,
       controls,
+      transformControls,
+      gizmoProxy,
+      gizmoDragging: false,
+      gizmoStartDelta: null,
+      gizmoStartPos: new THREE.Vector3(),
+      gizmoStartEuler: new THREE.Euler(),
       keyLight,
       sceneGraph,
       floorGrid,
       clipPlanes,
       structures: new Map(),
       neurovascular: new Map(),
+      nvSkinRig: null,
+      vesselLoopsGroup,
       fractureBones: new Map(),
       fractureFragments: new Map(),
       packBounds: new THREE.Box3(
@@ -826,6 +1050,12 @@ export function SurgicalDissectionViewer({
       renderer.domElement.removeEventListener('pointerleave', handlePointerLeave);
       renderer.domElement.removeEventListener('dblclick', handleDoubleClick);
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
+      window.removeEventListener('keydown', handleKeyDown);
+      transformControls.detach();
+      transformControls.dispose();
+      scene.remove(gizmoHelper);
+      sceneGraph.anatomySpaceRoot.remove(gizmoProxy);
+      disposeObjectTree(vesselLoopsGroup);
       sceneGraph.disposeAll();
       if (floorGrid) disposeObjectTree(floorGrid);
       envTarget.dispose();
@@ -1007,19 +1237,23 @@ export function SurgicalDissectionViewer({
           parentId: null,
           pickable: true,
         });
+        const posAttr = geometry.getAttribute('position') as THREE.BufferAttribute;
         state.neurovascular.set(s.id, {
           structure: s,
           mesh,
           material: mat,
           baseColor: mat.color.clone(),
           baseEmissive: mat.emissive.clone(),
+          localPositionArray: posAttr.array as Float32Array,
+          posedCentroid: [s.center[0], s.center[1], s.center[2]],
         });
       }
     }
 
+    state.nvSkinRig = pack && nvOverlay ? buildPackNvSkinRig(pack, nvOverlay) : null;
     state.sceneGraph.layers.neurovascular.updateMatrixWorld(true);
     state.requestRender();
-  }, [nvOverlay]);
+  }, [pack, nvOverlay]);
 
   // 3c) Build True 3D Split Bone Fragments + Cancellous End-Caps + Cortical Fracture Lines into Layer 5 (`fractureFragments`)
   useEffect(() => {
@@ -1035,6 +1269,7 @@ export function SurgicalDissectionViewer({
       return;
     }
 
+    const fractureSplitStart = performance.now();
     const { meta, bin } = pack;
     const { indexA, indexB, alpha } = findAngleBracket(meta.angles, angleDeg);
     const tmpPos = new THREE.Vector3();
@@ -1168,6 +1403,11 @@ export function SurgicalDissectionViewer({
           tubeRadius,
           rimLineMaterial.clone(),
         );
+        rimGroup.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh) {
+            obj.renderOrder = 6;
+          }
+        });
         rimGroup.visible = showFractureLines;
         pivotGroup.add(rimGroup);
 
@@ -1211,6 +1451,10 @@ export function SurgicalDissectionViewer({
 
     ghostMaterial.dispose();
     rimLineMaterial.dispose();
+    performanceTelemetry.recordFractureModuleLoad(
+      activeFracture.id,
+      Math.max(0.5, performance.now() - fractureSplitStart),
+    );
     state.sceneGraph.layers.fractureFragments.updateMatrixWorld(true);
     state.requestRender();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1279,8 +1523,16 @@ export function SurgicalDissectionViewer({
           cancellousMat.color.set('#c98b6b');
         }
 
+        const isImplantHostBone =
+          Boolean(
+            placedImplants?.some(
+              (inst) =>
+                inst.visible &&
+                getImplantDefinitionById(inst.definitionId)?.targetBoneId === boneRec.boneId,
+            ),
+          ) || boneRec.boneId === 'Tibia';
         const isCanalTranslucent =
-          translucentCanalBone && !fluoroscopyMode && boneRec.boneId === 'Tibia';
+          translucentCanalBone && !fluoroscopyMode && isImplantHostBone;
         const isGhostMode = (displayMode === 'ghost' && !isSel) || fluoroscopyMode;
         const opacity = fluoroscopyMode
           ? 0.38
@@ -1316,6 +1568,7 @@ export function SurgicalDissectionViewer({
     displayMode,
     fluoroscopyMode,
     translucentCanalBone,
+    placedImplants,
   ]);
 
   // 4) Load optional custom Z-Anatomy / CAD .glb overlay into Layer 6 (`implants`)
@@ -1440,6 +1693,16 @@ export function SurgicalDissectionViewer({
       const solved = solveImplantPlacement(bone, inst, def);
       const instGroup = new THREE.Group();
       instGroup.name = `implant-instance-${inst.instanceId}`;
+      const targetStruct = pack.meta.structures.find((s) => s.id === def.targetBoneId);
+      const targetSeg = targetStruct?.segment ?? null;
+      instGroup.userData.targetBoneSegment = targetSeg;
+      if (targetSeg && pack.meta.pieces[targetSeg]) {
+        const [segPose] = computeSegmentPoseTransforms(pack.meta, angleDegRef.current, [targetSeg]);
+        if (segPose) {
+          instGroup.quaternion.copy(segPose.quat);
+          instGroup.position.copy(segPose.trans);
+        }
+      }
 
       if (def.family === 'locking_plate') {
         instGroup.add(
@@ -1449,10 +1712,45 @@ export function SurgicalDissectionViewer({
         instGroup.add(
           buildIntramedullaryNailGroup(def, solved, inst.finish, state.clipPlanes, fluoroscopyMode),
         );
-      } else if (def.family === 'prosthesis') {
+      } else if (def.family === 'external_fixator') {
         instGroup.add(
-          buildProstheticSpacerGroup(def, solved, inst.finish, state.clipPlanes, fluoroscopyMode),
+          buildExternalFixatorGroup(
+            def,
+            solved,
+            inst.finish,
+            state.clipPlanes,
+            fluoroscopyMode,
+            inst.seatingProgress,
+          ),
         );
+      } else if (def.family === 'prosthesis') {
+        const prosGrp = buildProstheticSpacerGroup(
+          def,
+          solved,
+          inst.finish,
+          state.clipPlanes,
+          fluoroscopyMode,
+        );
+        instGroup.add(prosGrp);
+
+        // If any prosthetic sub-component articulates on a counter-segment (e.g. TKA femoral runners on femur), pose it immediately
+        if (targetSeg && pack.meta.pieces[targetSeg]) {
+          const allSegKeys = Object.keys(pack.meta.pieces);
+          const curPoses = computeSegmentPoseTransforms(pack.meta, angleDegRef.current, allSegKeys);
+          const poseLookup = new Map(curPoses.map((p) => [p.segmentKey, p]));
+          const hostPose = poseLookup.get(targetSeg);
+          if (hostPose) {
+            const invHostQuat = hostPose.quat.clone().invert();
+            prosGrp.traverse((obj) => {
+              const altSeg = obj.userData?.articulatingSegment as string | undefined;
+              if (!altSeg) return;
+              const altPose = poseLookup.get(altSeg);
+              if (!altPose) return;
+              obj.quaternion.copy(invHostQuat).multiply(altPose.quat);
+              obj.position.copy(altPose.trans).sub(hostPose.trans).applyQuaternion(invHostQuat);
+            });
+          }
+        }
       }
 
       const holeMap = new Map(solved.holes.map((h) => [h.holeId, h]));
@@ -1570,6 +1868,58 @@ export function SurgicalDissectionViewer({
         }
       }
 
+      // Tag all hardware meshes so direct 3D click selects this implant immediately
+      instGroup.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          obj.userData.implantInstanceId = inst.instanceId;
+        }
+      });
+
+      // Implant-to-bone contact feedback: if a selected locking plate has elevated lift-off (>2.2 mm),
+      // draw crisp amber/crimson standoff indicator ticks from plate undersurface to native cortex
+      const fitAudit = safetySummary?.fitAudits?.find((f) => f.instanceId === inst.instanceId);
+      if (
+        selectedImplantId === inst.instanceId &&
+        def.family === 'locking_plate' &&
+        def.plateStyle !== 'pedicle_rod' &&
+        fitAudit &&
+        fitAudit.meanLiftOffMm > 2.2
+      ) {
+        const gapColor = fitAudit.fitStatus === 'detached' ? '#ef4444' : '#f59e0b';
+        const gapMat = new THREE.MeshBasicMaterial({
+          color: gapColor,
+          transparent: true,
+          opacity: 0.9,
+          depthTest: false,
+        });
+        const step = Math.max(1, Math.floor(solved.spinePoints.length / 5));
+        for (let si = 0; si < solved.spinePoints.length; si += step) {
+          const sp = solved.spinePoints[si];
+          const sn = solved.spineNormals[si];
+          const nLen = Math.hypot(sn[0], sn[1], sn[2]) || 1;
+          const inDir: [number, number, number] = [-sn[0] / nLen, -sn[1] / nLen, -sn[2] / nLen];
+          const hits = raycastBoneTriangles(bone, sp, inDir, 0.04);
+          if (hits.length > 0 && hits[0].distance > 0.002) {
+            const pA = new THREE.Vector3(sp[0], sp[1], sp[2]);
+            const pB = new THREE.Vector3(hits[0].point[0], hits[0].point[1], hits[0].point[2]);
+            const tickGeo = new THREE.TubeGeometry(new THREE.LineCurve3(pA, pB), 2, 0.00065, 6, false);
+            const tickMesh = new THREE.Mesh(tickGeo, gapMat);
+            tickMesh.renderOrder = 15;
+            instGroup.add(tickMesh);
+          }
+        }
+      }
+
+      // Attach interactive 3D TransformControls gizmo proxy to selected implant pivot
+      if (selectedImplantId === inst.instanceId && !state.gizmoDragging) {
+        const pivotVec = new THREE.Vector3(solved.pivot[0], solved.pivot[1], solved.pivot[2]);
+        if (targetSeg && pack.meta.pieces[targetSeg]) {
+          pivotVec.applyQuaternion(instGroup.quaternion).add(instGroup.position);
+        }
+        state.gizmoProxy.position.copy(pivotVec);
+        state.gizmoProxy.rotation.set(0, 0, 0);
+      }
+
       implantsRoot.add(instGroup);
     }
 
@@ -1578,8 +1928,23 @@ export function SurgicalDissectionViewer({
       layer: 'implants',
       object: implantsRoot,
       parentId: null,
-      pickable: false,
+      pickable: true,
     });
+
+    // Sync 3D TransformControls gizmo visibility & mode
+    const hasActiveGizmoTarget =
+      implantGizmoMode !== 'off' &&
+      Boolean(selectedImplantId) &&
+      placedImplants.some((i) => i.instanceId === selectedImplantId && i.visible);
+    if (hasActiveGizmoTarget) {
+      state.transformControls.setMode(implantGizmoMode);
+      state.transformControls.attach(state.gizmoProxy);
+      state.transformControls.getHelper().visible = true;
+    } else {
+      state.transformControls.detach();
+      state.transformControls.getHelper().visible = false;
+    }
+
     state.sceneGraph.layers.implants.updateMatrixWorld(true);
     state.requestRender();
   }, [
@@ -1587,6 +1952,7 @@ export function SurgicalDissectionViewer({
     placedImplants,
     selectedImplantId,
     selectedHoleId,
+    implantGizmoMode,
     activeHoleInstrument,
     showTrajectoryRays,
     fluoroscopyMode,
@@ -1624,12 +1990,33 @@ export function SurgicalDissectionViewer({
     }
 
     if (imNailingOverlay) {
+      let proximalBoltTargets: { origin: [number, number, number]; direction: [number, number, number] }[] | undefined;
+      if (imNailingOverlay.session.stage === 'locking' && placedImplants && placedImplants.length > 0) {
+        const nailInst = placedImplants.find((i) => i.definitionId === 'imp-tib-im-nail');
+        const nailDef = nailInst ? getImplantDefinitionById(nailInst.definitionId) : null;
+        if (nailInst && nailDef) {
+          const solvedNail = solveImplantPlacement(tibiaData, nailInst, nailDef);
+          proximalBoltTargets = solvedNail.holes
+            .filter((h) => h.holeId.includes('prox'))
+            .map((h) => {
+              const bolt = nailInst.screws.find((s) => s.holeId === h.holeId);
+              const dir = bolt
+                ? applyPolyaxialOffsets(h.direction, bolt.pitchDeg, bolt.yawDeg)
+                : h.direction;
+              return { origin: h.origin, direction: dir };
+            });
+        }
+      }
+
       const imGrp = buildImNailingStageInstrumentsGroup({
         stage: imNailingOverlay.session.stage,
         idealEntryPoint: imNailingOverlay.metrics.idealEntryPoint,
         actualEntryPoint: imNailingOverlay.entryEval.actualEntryPoint,
         entryGrade: imNailingOverlay.entryEval.grade,
         centerline: imNailingOverlay.metrics.centerline,
+        isthmusPoint: imNailingOverlay.metrics.isthmusPoint,
+        isthmusRadiusM: imNailingOverlay.metrics.isthmusRadiusM,
+        proximalBoltTargets,
         guidewireProgress: imNailingOverlay.session.guidewireProgress,
         reamingEnabled: imNailingOverlay.session.reamingEnabled,
         reamerDiameterMm: imNailingOverlay.session.reamerDiameterMm,
@@ -1650,7 +2037,7 @@ export function SurgicalDissectionViewer({
     });
     state.sceneGraph.layers.instruments.updateMatrixWorld(true);
     state.requestRender();
-  }, [pack, activeInstruments, imNailingOverlay, fluoroscopyMode]);
+  }, [pack, activeInstruments, imNailingOverlay, placedImplants, fluoroscopyMode]);
 
   // 5) Apply live OpenSim joint kinematics (`angleDeg`) + Surgical Muscle Retraction offsets + Fractured Bone Sync
   useEffect(() => {
@@ -1731,9 +2118,93 @@ export function SurgicalDissectionViewer({
       }
     }
 
+    // 5b) Integrated Z-Anatomy Neurovascular Mobility (Dual-Segment LBS + Surgical Vessel-Loop Retraction)
+    const pieceKeys = Object.keys(meta.pieces);
+    const allPoses = pieceKeys.length > 0 ? computeSegmentPoseTransforms(meta, angleDeg, pieceKeys) : [];
+    const poseBySegment = new Map(allPoses.map((p) => [p.segmentKey, p]));
+
+    // Clear previous 3D surgical silicone vessel loops cleanly
+    while (state.vesselLoopsGroup.children.length > 0) {
+      const child = state.vesselLoopsGroup.children[0];
+      state.vesselLoopsGroup.remove(child);
+      disposeObjectTree(child);
+    }
+
+    const rig = state.nvSkinRig ?? (nvOverlay ? buildPackNvSkinRig(pack, nvOverlay) : null);
+    if (rig && state.neurovascular.size > 0) {
+      state.nvSkinRig = rig;
+      const rigPoses = rig.segmentKeys.map(
+        (k) => poseBySegment.get(k) ?? { segmentKey: k, trans: new THREE.Vector3(), quat: new THREE.Quaternion() },
+      );
+      const vesselRetrMap = new Map<string, VesselRetractionSpec>();
+      if (vesselRetractions) {
+        for (const vr of vesselRetractions) {
+          vesselRetrMap.set(vr.id, vr);
+        }
+      }
+
+      for (const nvRec of state.neurovascular.values()) {
+        const bind = rig.binds.get(nvRec.structure.id);
+        if (!bind) continue;
+        const activeRetr = vesselRetrMap.get(nvRec.structure.id) ?? null;
+        const res = deformNvMeshVertices(
+          bind,
+          nvRec.structure.center,
+          rigPoses,
+          activeRetr,
+          nvRec.localPositionArray,
+        );
+        nvRec.posedCentroid = res.posedCentroid;
+
+        const posAttr = nvRec.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+        posAttr.needsUpdate = true;
+        nvRec.mesh.geometry.computeBoundingBox();
+        nvRec.mesh.geometry.computeBoundingSphere();
+        if (!state.isSoftwareGl && (angleChanged || activeRetr !== null)) {
+          nvRec.mesh.geometry.computeVertexNormals();
+        }
+
+        // Render composite 3D surgical silicone Vessel Loop when actively retracted
+        if (activeRetr && !fluoroscopyMode && res.posedCorridorCenter && res.posedPullDirection) {
+          const loopGrp = buildVesselLoopGroup(
+            activeRetr,
+            res.posedCorridorCenter,
+            res.posedPullDirection,
+            res.posedTangent,
+            state.clipPlanes,
+          );
+          state.vesselLoopsGroup.add(loopGrp);
+        }
+      }
+    }
+
+    // 5c) Keep placed orthopaedic implants rigidly synced with their host bone's OpenSim segment pose during ROM
+    //     and articulate counter-segment arthroplasty components (e.g. TKA femoral component on femur)
+    const implantsRootNode = state.sceneGraph.layers.implants.getObjectByName('modular-implants-construct');
+    if (implantsRootNode) {
+      for (const child of implantsRootNode.children) {
+        const seg = child.userData?.targetBoneSegment as string | undefined;
+        if (!seg) continue;
+        const pose = poseBySegment.get(seg);
+        if (pose) {
+          child.quaternion.copy(pose.quat);
+          child.position.copy(pose.trans);
+          const invHostQuat = pose.quat.clone().invert();
+          child.traverse((obj) => {
+            const altSeg = obj.userData?.articulatingSegment as string | undefined;
+            if (!altSeg) return;
+            const altPose = poseBySegment.get(altSeg);
+            if (!altPose) return;
+            obj.quaternion.copy(invHostQuat).multiply(altPose.quat);
+            obj.position.copy(altPose.trans).sub(pose.trans).applyQuaternion(invHostQuat);
+          });
+        }
+      }
+    }
+
     state.lastAngleApplied = angleDeg;
     state.requestRender();
-  }, [pack, angleDeg, retracted]);
+  }, [pack, nvOverlay, angleDeg, retracted, vesselRetractions, fluoroscopyMode]);
 
   // 6) Apply Visibility, Tissue Filters, Surgical Peeling, Ghosting, Isolation, Highlighting & Fracture Soft-Tissue Focus
   useEffect(() => {
@@ -1841,8 +2312,18 @@ export function SurgicalDissectionViewer({
           opacity = 0.1;
           renderOrder = 1;
         }
-      } else if (translucentCanalBone && id === 'Tibia') {
-        // Translucent Tibial Cortex Window during IM Nailing so guidewire, reamer, and nail read clearly inside the canal
+      } else if (
+        translucentCanalBone &&
+        (id === 'Tibia' ||
+          Boolean(
+            placedImplants?.some(
+              (inst) =>
+                inst.visible &&
+                getImplantDefinitionById(inst.definitionId)?.targetBoneId === id,
+            ),
+          ))
+      ) {
+        // Translucent Host Cortex Window for inspecting IM nails, pedicle screws, bicortical purchase & Hip TAD
         opacity = 0.34;
         renderOrder = 2;
       } else if (hasFractureFocus) {
@@ -2041,6 +2522,7 @@ export function SurgicalDissectionViewer({
     displayMode,
     fluoroscopyMode,
     translucentCanalBone,
+    placedImplants,
   ]);
 
   // 6b) Build Surface-Draped 3D Surgical Incision Marking Line into Layer 8 (`labels`)
@@ -2276,13 +2758,29 @@ export function SurgicalDissectionViewer({
     state.flyToCamera(cameraRequest.position, cameraRequest.target);
   }, [cameraRequest]);
 
-  // 8b) Center the 3D specimen cleanly when inspecting a fracture (restore 12% right-label margin otherwise)
+  // 8b) Keep the 3D specimen freely centered in the viewport without locking it to one side
   useEffect(() => {
     const state = sceneStateRef.current;
     if (!state) return;
-    const centerForFracture = Boolean(activeFracture && !selectedId);
-    state.applyCameraFraming(centerForFracture ? 0 : 0.12);
+    state.applyCameraFraming(0);
   }, [activeFracture, selectedId]);
+
+  // 8c) Switch primary mouse/touch drag between Free Orbit and Free Move/Pan in 3D space
+  useEffect(() => {
+    const state = sceneStateRef.current;
+    if (!state) return;
+    const isPan = cursorMode === 'pan';
+    state.controls.mouseButtons = {
+      LEFT: isPan ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE,
+      MIDDLE: THREE.MOUSE.DOLLY,
+      RIGHT: THREE.MOUSE.PAN,
+    };
+    state.controls.touches = {
+      ONE: isPan ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE,
+      TWO: THREE.TOUCH.DOLLY_PAN,
+    };
+    state.renderer.domElement.style.cursor = isPan ? 'grab' : '';
+  }, [cursorMode]);
 
   const packCenterSummary = pack
     ? blenderToThreePoint(pack.meta.jointCenter)
@@ -2302,10 +2800,14 @@ export function SurgicalDissectionViewer({
       data-angle={angleDeg}
       data-structures={pack?.meta.structures.length ?? 0}
       data-nv-meshes={nvOverlay?.meta.structures.length ?? 0}
+      data-nv-synced={pack && nvOverlay ? 'true' : 'false'}
+      data-vessel-loops={vesselRetractions?.length ?? 0}
       data-incision={incisionSpec ? incisionSpec.approachId : 'none'}
       data-fracture={activeFracture ? activeFracture.id : 'none'}
       data-fragments={totalFragmentCount}
       data-implants={placedImplants?.length ?? 0}
+      data-gizmo-mode={implantGizmoMode}
+      data-fit-status={safetySummary?.biomechanics.stabilityGrade ?? 'none'}
       data-instruments={activeInstruments?.length ?? 0}
       data-hole-tool={activeHoleInstrument?.tool ?? 'none'}
       data-im-stage={imNailingOverlay?.session.stage ?? 'none'}

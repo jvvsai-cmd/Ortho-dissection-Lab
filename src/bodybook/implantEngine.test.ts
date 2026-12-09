@@ -38,6 +38,7 @@ import {
   buildImNailingImplantInstance,
   createDefaultImNailingSession,
   evaluateEntryPointAccuracy,
+  evaluateNailSeatingTelemetry,
   evaluateReamingClearance,
   transitionImNailingStage,
 } from './imNailingEngine';
@@ -80,8 +81,46 @@ function loadAnkleFixtures() {
   return { tibia, fibula, talus, bonesById, nvSamples };
 }
 
-test('all 6 modular orthopaedic implant families exist and solve cleanly on authentic Z-Anatomy Tibia & Fibula', () => {
-  const { bonesById } = loadAnkleFixtures();
+function loadRegionBoneFixtures(packKey: 'ankle' | 'hip' | 'knee') {
+  const root = process.cwd();
+  const packJson = JSON.parse(
+    fs.readFileSync(path.join(root, `public/bodybook10/packs/${packKey}.json`), 'utf8'),
+  ) as BodyBookPackJson;
+  const packBuf = fs.readFileSync(path.join(root, `public/bodybook10/packs/${packKey}.bin`));
+  const packBin = packBuf.buffer.slice(packBuf.byteOffset, packBuf.byteOffset + packBuf.byteLength);
+
+  const nvJson = JSON.parse(
+    fs.readFileSync(path.join(root, `public/zanatomy-nv/${packKey}.json`), 'utf8'),
+  ) as ZAnatomyNvPackJson;
+  const nvBuf = fs.readFileSync(path.join(root, `public/zanatomy-nv/${packKey}.bin`));
+  const nvBin = nvBuf.buffer.slice(nvBuf.byteOffset, nvBuf.byteOffset + nvBuf.byteLength);
+
+  const bonesById = new Map<string, ReturnType<typeof extractBoneGeometryData>>();
+  for (const s of packJson.structures) {
+    if (s.group === 'bone') {
+      bonesById.set(s.id, extractBoneGeometryData(packBin, s));
+    }
+  }
+
+  const nvSamples = buildNeurovascularSpatialIndex({
+    overlayKey: packKey,
+    meta: nvJson,
+    bin: nvBin,
+    sourceLabel: `disk-test:${packKey}`,
+  });
+
+  return { bonesById, nvSamples };
+}
+
+test('all 18 lower-limb modular orthopaedic implants across Hip, Knee, Ankle & Foot solve and build composite CAD geometry on authentic Z-Anatomy meshes', () => {
+  const fixturesByPack = {
+    ankle: loadRegionBoneFixtures('ankle'),
+    hip: loadRegionBoneFixtures('hip'),
+    knee: loadRegionBoneFixtures('knee'),
+  };
+
+  assert.ok(ORTHOPAEDIC_IMPLANT_CATALOG.length >= 18, 'Catalogue contains >= 18 lower-limb implants');
+
   const families = new Set(ORTHOPAEDIC_IMPLANT_CATALOG.map((d) => d.family));
   assert.ok(families.has('locking_plate'));
   assert.ok(families.has('im_nail'));
@@ -89,9 +128,23 @@ test('all 6 modular orthopaedic implant families exist and solve cleanly on auth
   assert.ok(families.has('k_wire'));
   assert.ok(families.has('prosthesis'));
 
-  for (const def of ORTHOPAEDIC_IMPLANT_CATALOG) {
-    const bone = bonesById.get(def.targetBoneId);
-    assert.ok(bone, `Target bone ${def.targetBoneId} exists for ${def.id}`);
+  const regions = new Set(ORTHOPAEDIC_IMPLANT_CATALOG.map((d) => d.regionId));
+  assert.ok(regions.has('hip'));
+  assert.ok(regions.has('knee'));
+  assert.ok(regions.has('ankle'));
+  assert.ok(regions.has('foot'));
+
+  const lowerLimbImplants = ORTHOPAEDIC_IMPLANT_CATALOG.filter(
+    (d) => d.packKey === 'ankle' || d.packKey === 'hip' || d.packKey === 'knee',
+  );
+  assert.ok(lowerLimbImplants.length >= 18, 'Lower-limb catalogue contains >= 18 implants');
+
+  for (const def of lowerLimbImplants) {
+    const fixture = fixturesByPack[def.packKey as 'ankle' | 'hip' | 'knee'];
+    assert.ok(fixture, `Pack fixture ${def.packKey} loaded for ${def.id}`);
+    const bone = fixture.bonesById.get(def.targetBoneId);
+    assert.ok(bone, `Target bone ${def.targetBoneId} exists in ${def.packKey} for ${def.id}`);
+
     const inst = createPlacedImplantInstance(def.id);
     const solved = solveImplantPlacement(bone, inst, def);
 
@@ -100,23 +153,41 @@ test('all 6 modular orthopaedic implant families exist and solve cleanly on auth
       assert.ok(Number.isFinite(p[0]) && Number.isFinite(p[1]) && Number.isFinite(p[2]));
     }
 
-    // Verify procedural Three.js CAD mesh builders create valid non-empty groups
+    // Verify procedural Three.js CAD mesh builders create authentic multi-part assemblies
     if (def.family === 'locking_plate') {
       const grp = buildLockingPlateGroup(def, solved, inst.finish, []);
-      assert.ok(grp.children.length >= 1 + solved.holes.length * 2);
+      assert.ok(grp.children.length >= 1 + solved.holes.length * 2, `${def.id} builds contoured plate + hole collars`);
     } else if (def.family === 'im_nail') {
       const grp = buildIntramedullaryNailGroup(def, solved, inst.finish, []);
-      assert.ok(grp.children.length >= 4);
+      assert.ok(grp.children.length >= 4, `${def.id} builds composite IM nail`);
     } else if (def.family === 'prosthesis') {
       const grp = buildProstheticSpacerGroup(def, solved, inst.finish, []);
-      assert.equal(grp.children.length, 3);
+      if (def.prosthesisStyle === 'tha_hip') {
+        assert.ok(grp.children.length >= 7, 'Primary THA builds >= 7 composite stem/neck/head/liner/cup/dome-screw parts');
+      } else if (def.prosthesisStyle === 'tka_knee') {
+        assert.ok(grp.children.length >= 6, 'Primary TKA builds >= 6 composite keel/baseplate/insert/femoral-runner parts');
+      } else {
+        assert.ok(grp.children.length >= 3, `${def.id} builds multi-component arthroplasty assembly`);
+      }
     }
 
     for (const sc of inst.screws) {
       const hole = solved.holes.find((h) => h.holeId === sc.holeId);
       assert.ok(hole, `Hole ${sc.holeId} resolved for ${def.id}`);
       const screwGrp = buildScrewOrWireGroup(sc, hole.origin, hole.direction, []);
-      assert.ok(screwGrp.children.length >= 2);
+      assert.ok(screwGrp.children.length >= 2, `${def.id}:${sc.holeId} builds composite screw/blade geometry`);
+    }
+
+    // Verify construct safety engine runs cleanly on every regional implant with real neurovascular samples
+    const safety = evaluateConstructSafety({
+      implants: [inst],
+      bonesById: fixture.bonesById,
+      jointBone: null,
+      nvSamples: fixture.nvSamples,
+    });
+    assert.equal(safety.totalActiveScrews, inst.screws.filter((s) => s.enabled).length);
+    for (const r of safety.reports) {
+      assert.ok(Number.isFinite(r.bicorticalPurchaseMm) && Number.isFinite(r.protrusionMm));
     }
   }
 });
@@ -267,11 +338,16 @@ test('Per-hole depth gauge measures real Z-Anatomy far cortex and all 4 composit
       progress: 0.8,
       clipPlanes: [],
     });
-    assert.ok(grp && grp.children.length >= 4, `Per-hole tool ${tool} builds composite 3D geometry`);
+    assert.ok(grp && grp.children.length >= 1, `Per-hole tool ${tool} builds root transform group`);
+    const localAssembly = grp.children[0];
+    assert.ok(
+      localAssembly && localAssembly.children.length >= 6,
+      `Per-hole tool ${tool} builds multi-part composite CAD assembly`,
+    );
   }
 });
 
-test('Dedicated 6-stage IM Nailing engine analyzes real Tibia canal, grades entry offsets, audits reaming fit, and builds stage hardware', () => {
+test('Dedicated 6-stage IM Nailing engine analyzes real Tibia canal, grades entry offsets, audits reaming & seating telemetry, and builds stage hardware', () => {
   const { tibia, bonesById, talus, nvSamples } = loadAnkleFixtures();
   assert.equal(IM_NAILING_STAGES.length, 6);
 
@@ -279,6 +355,8 @@ test('Dedicated 6-stage IM Nailing engine analyzes real Tibia canal, grades entr
   assert.ok(metrics.measuredIsthmusMm >= 8.0 && metrics.measuredIsthmusMm <= 13.5);
   assert.ok(metrics.canalLengthMm >= 260 && metrics.canalLengthMm <= 420);
   assert.ok(metrics.centerline.length >= 16);
+  assert.equal(metrics.isthmusPoint.length, 3);
+  assert.ok(metrics.isthmusRadiusM >= 0.008 && metrics.isthmusRadiusM <= 0.03);
 
   // Entry-point biomechanical grading
   const ideal = evaluateEntryPointAccuracy(metrics, 0, 0);
@@ -312,6 +390,22 @@ test('Dedicated 6-stage IM Nailing engine analyzes real Tibia canal, grades entr
   );
   assert.equal(overReam.status, 'over_reamed');
 
+  // Seating & tip-to-plafond telemetry
+  const underSeated = evaluateNailSeatingTelemetry(
+    { ...session, stage: 'nail_insertion', nailInsertionProgress: 0.65 },
+    metrics,
+  );
+  assert.equal(underSeated.seatingStatus, 'under_seated');
+  assert.ok(underSeated.proximalRecessMm < 0);
+
+  const optimalSeated = evaluateNailSeatingTelemetry(
+    { ...session, stage: 'nail_insertion', nailInsertionProgress: 1.0, guidewireProgress: 1.0 },
+    metrics,
+  );
+  assert.equal(optimalSeated.seatingStatus, 'optimal');
+  assert.ok(optimalSeated.nailTipToPlafondMm >= 10 && optimalSeated.nailTipToPlafondMm <= 16);
+  assert.ok(optimalSeated.wireTipToPlafondMm >= 8 && optimalSeated.wireTipToPlafondMm <= 12);
+
   // Stage progression: Stages 1-3 have no nail yet; Stage 5-6 materialize nail + 5 safe interlocking bolts
   let cur = createDefaultImNailingSession();
   assert.equal(buildImNailingImplantInstance(cur), null);
@@ -331,7 +425,7 @@ test('Dedicated 6-stage IM Nailing engine analyzes real Tibia canal, grades entr
     bone: tibia,
     clipPlanes: [],
   });
-  assert.ok(gwGrp.children.length >= 3, 'Guidewire stage builds wire + olive ball tip + T-handle');
+  assert.ok(gwGrp.children.length >= 4, 'Guidewire stage builds wire, depth bands, olive tip & T-chuck');
 
   cur = transitionImNailingStage(cur, 'reaming');
   const reamGrp = buildImNailingStageInstrumentsGroup({
@@ -340,6 +434,8 @@ test('Dedicated 6-stage IM Nailing engine analyzes real Tibia canal, grades entr
     actualEntryPoint: ideal.actualEntryPoint,
     entryGrade: ideal.grade,
     centerline: metrics.centerline,
+    isthmusPoint: metrics.isthmusPoint,
+    isthmusRadiusM: metrics.isthmusRadiusM,
     guidewireProgress: cur.guidewireProgress,
     reamingEnabled: cur.reamingEnabled,
     reamerDiameterMm: cur.reamerDiameterMm,
@@ -347,12 +443,33 @@ test('Dedicated 6-stage IM Nailing engine analyzes real Tibia canal, grades entr
     bone: tibia,
     clipPlanes: [],
   });
-  assert.ok(reamGrp.children.length >= 6, 'Reaming stage builds guidewire + flexible reamer shaft & cutting head');
+  assert.ok(reamGrp.children.length >= 8, 'Reaming stage builds isthmus ring, guidewire, flexible coil shaft & multi-fluted reamer head');
 
   cur = transitionImNailingStage(cur, 'locking');
   const lockedNail = buildImNailingImplantInstance(cur);
   assert.ok(lockedNail, 'Locking stage materializes seated tibial nail');
   assert.equal(lockedNail.screws.filter((s) => s.enabled).length, 5);
+
+  const solvedNail = solveImplantPlacement(tibia, lockedNail);
+  const proxTargets = solvedNail.holes
+    .filter((h) => h.holeId.includes('prox'))
+    .map((h) => ({ origin: h.origin, direction: h.direction }));
+  const jigGrp = buildImNailingStageInstrumentsGroup({
+    stage: 'locking',
+    idealEntryPoint: metrics.idealEntryPoint,
+    actualEntryPoint: ideal.actualEntryPoint,
+    entryGrade: ideal.grade,
+    centerline: metrics.centerline,
+    proximalBoltTargets: proxTargets,
+    guidewireProgress: 0,
+    reamingEnabled: true,
+    reamerDiameterMm: 11.5,
+    reamerProgress: 1,
+    bone: tibia,
+    clipPlanes: [],
+  });
+  assert.ok(jigGrp.children.length >= 1 + proxTargets.length * 2, 'Locking stage builds aiming jig + proximal bolt targeting sleeves');
+
   const lockSafety = evaluateConstructSafety({
     implants: [lockedNail],
     bonesById,

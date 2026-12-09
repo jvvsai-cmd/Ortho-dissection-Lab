@@ -3,7 +3,6 @@ import type { PointerEvent as ReactPointerEvent, RefObject } from 'react';
 import {
   Activity,
   AlertTriangle,
-  Camera,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -15,6 +14,7 @@ import {
   Layers,
   Loader2,
   Moon,
+  Move,
   PenTool,
   RotateCcw,
   Scissors,
@@ -23,9 +23,7 @@ import {
   SlidersHorizontal,
   Sun,
   Undo2,
-  Wrench,
   X,
-  Zap,
 } from 'lucide-react';
 import {
   DISSECTION_REGIONS,
@@ -33,97 +31,45 @@ import {
 } from '../dissection/anatomyData';
 import type { DissectionRegionId } from '../dissection/types';
 import {
-  IM_NAILING_STAGES,
-  ORTHOPAEDIC_FRACTURE_CATALOG,
-  REDUCTION_MANEUVER_PRESETS,
   REGION_TO_BODYBOOK_PACK,
   SurgicalDissectionViewer,
-  analyzeTibialCanalGeometry,
-  applyPolyaxialOffsets,
   blenderToThreePoint,
-  buildImNailingImplantInstance,
-  buildImplantsForProcedureStep,
-  buildNeurovascularSpatialIndex,
+  buildPackNvSkinRig,
   clearBodyBookPackCache,
-  createDefaultImNailingSession,
-  createPlacedImplantInstance,
-  deleteFractureCase,
-  deleteImNailingCase,
-  deleteImplantConstruct,
-  evaluateConstructSafety,
-  evaluateEntryPointAccuracy,
-  evaluateReamingClearance,
-  evaluateReductionManeuverAtTime,
-  extractBoneGeometryData,
-  getAllFragmentsForFracture,
+  computeDefaultVesselRetraction,
+  evaluateDynamicNvMobilityNote,
   getApproachIncisionSpec,
-  getFractureById,
-  getFracturesForRegion,
-  getImplantDefinitionById,
   getNeurovascularForPack,
-  getProcedureById,
   getStructureStretchAtAngle,
   getSurgicalPlanById,
   getSurgicalPlansForRegion,
   groupMusclesByFunction,
   loadBodyBookPack,
-  loadSavedFractureCases,
-  loadSavedImNailingCases,
-  loadSavedImplantConstructs,
   loadZAnatomyNeurovascularOverlay,
   lookupMuscleAnatomy,
   lookupNvClinicalNote,
   matchDangerIdsToOverlayIds,
-  measureHoleDepthMm,
-  saveFractureCase,
-  saveImNailingCase,
-  saveImplantConstruct,
   searchOperativeCatalog,
-  solveImplantPlacement,
-  transitionImNailingStage,
 } from '../bodybook';
 import type {
-  ActiveHoleInstrumentState,
   BodyBookPackKey,
   BodyBookStructureJson,
-  BoneGeometryData,
   CameraRequest,
   ClippingPlanesState,
-  ConstructSafetySummary,
   DissectionCursorMode,
   DissectionDisplayMode,
   DissectionStageTheme,
-  FragmentTransformDelta,
-  HoleInstrumentTool,
-  ImNailingSessionState,
-  ImNailingStageId,
-  ImplantFinish,
-  ImplantTransformDelta,
   LoadedBodyBookPack,
   LoadedZAnatomyNvOverlay,
   NeurovascularPathway,
-  OrthopaedicFracturePattern,
-  PlacedImplantInstance,
-  ProcedureCameraPreset,
-  RadiographicViewKey,
-  ReductionManeuverId,
-  SavedFractureCase,
-  SavedImNailingCase,
-  SavedImplantConstruct,
-  ScrewKind,
   SurgicalApproachPlan,
-  SurgicalInstrumentId,
-  SurgicalProcedureDefinition,
   TissueFilterKey,
   TrackedPartAnchor,
+  VesselRetractionSpec,
   ZAnatomyNvStructureJson,
 } from '../bodybook';
 import { DesktopPacksModal } from './DesktopPacksModal';
-import { FractureWorkbenchPanel } from './FractureWorkbenchPanel';
-import { ImNailingStudioPanel } from './ImNailingStudioPanel';
-import { ImplantWorkbenchPanel } from './ImplantWorkbenchPanel';
 import { OperativeTextbookSection } from './OperativeTextbookSection';
-import { ProcedureStepDock } from './ProcedureStepDock';
 
 interface DissectionLabViewProps {
   initialRegionId?: DissectionRegionId;
@@ -181,187 +127,6 @@ function computePackDefaultCamera(
   return { position, target };
 }
 
-function computeFractureCamera(
-  pack: LoadedBodyBookPack,
-  fracture: OrthopaedicFracturePattern,
-  viewKey: RadiographicViewKey,
-): { position: [number, number, number]; target: [number, number, number] } {
-  const focusBone =
-    pack.meta.structures.find((s) => s.id === fracture.focusBoneId) ??
-    pack.meta.structures.find((s) => s.id === fracture.bonePlans[0]?.boneId);
-
-  let targetThree: [number, number, number];
-  if (focusBone) {
-    const [posOff, posBytes] = focusBone.positions;
-    const pos = new Float32Array(pack.bin, posOff, posBytes / 4);
-    let minX = Infinity, minY = Infinity, minZ = Infinity;
-    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-    for (let i = 0; i < pos.length; i += 3) {
-      const x = pos[i];
-      const y = pos[i + 1];
-      const z = pos[i + 2];
-      if (x < minX) minX = x;
-      if (x > maxX) maxX = x;
-      if (y < minY) minY = y;
-      if (y > maxY) maxY = y;
-      if (z < minZ) minZ = z;
-      if (z > maxZ) maxZ = z;
-    }
-    const bx = focusBone.center[0] + (minX + maxX) * 0.5;
-    const by = focusBone.center[1] + (minY + maxY) * 0.5;
-    const bz = focusBone.center[2] + minZ + (maxZ - minZ) * fracture.focusHeightRatio;
-    targetThree = blenderToThreePoint([bx, by, bz]);
-  } else {
-    targetThree = blenderToThreePoint(pack.meta.jointCenter);
-  }
-
-  const rawDir = fracture.views[viewKey];
-  const len = Math.hypot(rawDir[0], rawDir[1], rawDir[2]) || 1;
-  const dist = fracture.cameraDistance;
-  const position: [number, number, number] = [
-    targetThree[0] + (rawDir[0] / len) * dist,
-    targetThree[1] + (rawDir[1] / len) * dist,
-    targetThree[2] + (rawDir[2] / len) * dist,
-  ];
-  return { position, target: targetThree };
-}
-
-function computeProcedureCamera(
-  pack: LoadedBodyBookPack,
-  preset: ProcedureCameraPreset,
-  implants: readonly PlacedImplantInstance[],
-): { position: [number, number, number]; target: [number, number, number] } {
-  const tibia = pack.meta.structures.find((s) => s.id === 'Tibia');
-  const hasImNail = implants.some((i) => i.visible && i.definitionId === 'imp-tib-im-nail');
-  const hasLateralOnly =
-    !implants.some((i) => i.visible && i.definitionId === 'imp-dt-am-lcp') &&
-    implants.some(
-      (i) =>
-        i.visible &&
-        (i.definitionId === 'imp-dt-al-lcp' || i.definitionId === 'imp-df-lat-lcp'),
-    );
-
-  let targetThree: [number, number, number];
-  if (tibia) {
-    const [posOff, posBytes] = tibia.positions;
-    const pos = new Float32Array(pack.bin, posOff, posBytes / 4);
-    let minX = Infinity, minY = Infinity, minZ = Infinity;
-    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-    for (let i = 0; i < pos.length; i += 3) {
-      const x = pos[i];
-      const y = pos[i + 1];
-      const z = pos[i + 2];
-      if (x < minX) minX = x;
-      if (x > maxX) maxX = x;
-      if (y < minY) minY = y;
-      if (y > maxY) maxY = y;
-      if (z < minZ) minZ = z;
-      if (z > maxZ) maxZ = z;
-    }
-    const heightRatio = hasImNail ? 0.44 : 0.17;
-    const bx = tibia.center[0] + (minX + maxX) * 0.5;
-    const by = tibia.center[1] + (minY + maxY) * 0.5;
-    const bz = tibia.center[2] + minZ + (maxZ - minZ) * heightRatio;
-    targetThree = blenderToThreePoint([bx, by, bz]);
-  } else {
-    targetThree = blenderToThreePoint(pack.meta.jointCenter);
-  }
-
-  let dir: [number, number, number];
-  switch (preset) {
-    case 'ap':
-      dir = [0.04, 0.04, 1.0];
-      break;
-    case 'mortise':
-      // 15 deg internal rotation of ankle (camera shifted 15 deg laterally toward fibula)
-      dir = [-0.26, 0.04, 0.96];
-      break;
-    case 'lateral':
-      dir = [-1.0, 0.04, 0.06];
-      break;
-    case 'oblique':
-    default:
-      dir = hasLateralOnly ? [-0.64, 0.14, 0.76] : [0.58, 0.14, 0.8];
-      break;
-  }
-
-  const len = Math.hypot(dir[0], dir[1], dir[2]) || 1;
-  const dist = hasImNail ? 0.62 : 0.41;
-  return {
-    target: targetThree,
-    position: [
-      targetThree[0] + (dir[0] / len) * dist,
-      targetThree[1] + (dir[1] / len) * dist,
-      targetThree[2] + (dir[2] / len) * dist,
-    ],
-  };
-}
-
-function computeImNailingCamera(
-  pack: LoadedBodyBookPack,
-  stage: ImNailingStageId,
-  preset: ProcedureCameraPreset,
-): { position: [number, number, number]; target: [number, number, number] } {
-  const tibia = pack.meta.structures.find((s) => s.id === 'Tibia');
-  const isEntryStage = stage === 'entry_point';
-  let targetThree: [number, number, number];
-  if (tibia) {
-    const [posOff, posBytes] = tibia.positions;
-    const pos = new Float32Array(pack.bin, posOff, posBytes / 4);
-    let minX = Infinity, minY = Infinity, minZ = Infinity;
-    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-    for (let i = 0; i < pos.length; i += 3) {
-      const x = pos[i];
-      const y = pos[i + 1];
-      const z = pos[i + 2];
-      if (x < minX) minX = x;
-      if (x > maxX) maxX = x;
-      if (y < minY) minY = y;
-      if (y > maxY) maxY = y;
-      if (z < minZ) minZ = z;
-      if (z > maxZ) maxZ = z;
-    }
-    const heightRatio = isEntryStage ? 0.86 : 0.46;
-    const bx = tibia.center[0] + (minX + maxX) * 0.5;
-    const by = tibia.center[1] + (minY + maxY) * 0.5;
-    const bz = tibia.center[2] + minZ + (maxZ - minZ) * heightRatio;
-    targetThree = blenderToThreePoint([bx, by, bz]);
-  } else {
-    targetThree = blenderToThreePoint(pack.meta.jointCenter);
-  }
-
-  let dir: [number, number, number];
-  if (isEntryStage && preset === 'ap') {
-    dir = [0.22, 0.42, 0.88];
-  } else {
-    switch (preset) {
-      case 'ap':
-        dir = [0.06, 0.06, 1.0];
-        break;
-      case 'mortise':
-        dir = [-0.26, 0.05, 0.96];
-        break;
-      case 'lateral':
-        dir = [-1.0, 0.05, 0.08];
-        break;
-      case 'oblique':
-      default:
-        dir = [0.46, 0.14, 0.88];
-        break;
-    }
-  }
-  const len = Math.hypot(dir[0], dir[1], dir[2]) || 1;
-  const dist = isEntryStage ? 0.27 : 0.62;
-  return {
-    target: targetThree,
-    position: [
-      targetThree[0] + (dir[0] / len) * dist,
-      targetThree[1] + (dir[1] / len) * dist,
-      targetThree[2] + (dir[2] / len) * dist,
-    ],
-  };
-}
-
 export function DissectionLabView({
   initialRegionId = 'hip',
   initialApproachId = 'hp-app-hardinge',
@@ -406,61 +171,9 @@ export function DissectionLabView({
   const [stageTheme, setStageTheme] = useState<DissectionStageTheme>('theatre');
   const [cursorMode, setCursorMode] = useState<DissectionCursorMode>('inspect');
   const [clipping, setClipping] = useState<ClippingPlanesState>(DEFAULT_CLIPPING);
+  const [vesselRetractions, setVesselRetractions] = useState<VesselRetractionSpec[]>([]);
   const [slicePopoverOpen, setSlicePopoverOpen] = useState<boolean>(false);
   const [cameraRequest, setCameraRequest] = useState<CameraRequest | null>(null);
-
-  // Interactive 3D Orthopaedic Fracture Engine State (Phase 3)
-  const [activeFractureId, setActiveFractureId] = useState<string | null>(null);
-  const [reductionProgress, setReductionProgress] = useState<number>(0);
-  const [fragmentOverrides, setFragmentOverrides] = useState<
-    Record<string, Partial<FragmentTransformDelta>>
-  >({});
-  const [selectedFragmentId, setSelectedFragmentId] = useState<string | null>(null);
-  const [showFractureLines, setShowFractureLines] = useState<boolean>(true);
-  const [compareGhost, setCompareGhost] = useState<boolean>(false);
-  const [tintFragments, setTintFragments] = useState<boolean>(true);
-  const [ghostSoftTissueForFracture, setGhostSoftTissueForFracture] = useState<boolean>(true);
-  const [activeViewKey, setActiveViewKey] = useState<RadiographicViewKey | null>(null);
-  const [rightWorkbenchTab, setRightWorkbenchTab] = useState<
-    'biomechanics' | 'fractures' | 'implants'
-  >('biomechanics');
-  const [savedFractureCases, setSavedFractureCases] = useState<SavedFractureCase[]>(() =>
-    loadSavedFractureCases(),
-  );
-  const [fracturesCollapsed, setFracturesCollapsed] = useState<boolean>(false);
-  const [reductionLocked, setReductionLocked] = useState<boolean>(false);
-  const [activeDemoId, setActiveDemoId] = useState<ReductionManeuverId | null>(null);
-  const [demoPlaying, setDemoPlaying] = useState<boolean>(false);
-  const [demoProgress, setDemoProgress] = useState<number>(0);
-  const [demoPhaseLabel, setDemoPhaseLabel] = useState<string | null>(null);
-  const [demoPhaseDetail, setDemoPhaseDetail] = useState<string | null>(null);
-
-  // Modular Implant Engine, C-Arm Fluoroscopy, Per-Hole Instruments & Dedicated IM Nailing State
-  const [fixationMode, setFixationMode] = useState<'plate' | 'im_nail'>('plate');
-  const [activeProcedureId, setActiveProcedureId] = useState<string | null>(null);
-  const [procedureStepIndex, setProcedureStepIndex] = useState<number>(0);
-  const [procedurePlaying, setProcedurePlaying] = useState<boolean>(false);
-  const [placedImplants, setPlacedImplants] = useState<PlacedImplantInstance[]>([]);
-  const [selectedImplantId, setSelectedImplantId] = useState<string | null>(null);
-  const [selectedHoleId, setSelectedHoleId] = useState<string | null>(null);
-  const [activeHoleInstrument, setActiveHoleInstrument] =
-    useState<ActiveHoleInstrumentState | null>(null);
-  const [holeToolRunning, setHoleToolRunning] = useState<boolean>(false);
-  const [imSession, setImSession] = useState<ImNailingSessionState>(() =>
-    createDefaultImNailingSession(),
-  );
-  const [imAnimatingKind, setImAnimatingKind] = useState<'guidewire' | 'reamer' | 'nail' | null>(
-    null,
-  );
-  const [savedImCases, setSavedImCases] = useState<SavedImNailingCase[]>(() =>
-    loadSavedImNailingCases(),
-  );
-  const [showTrajectoryRays, setShowTrajectoryRays] = useState<boolean>(true);
-  const [fluoroscopyMode, setFluoroscopyMode] = useState<boolean>(false);
-  const [activeCameraPreset, setActiveCameraPreset] = useState<ProcedureCameraPreset | null>(null);
-  const [savedConstructs, setSavedConstructs] = useState<SavedImplantConstruct[]>(() =>
-    loadSavedImplantConstructs(),
-  );
 
   // Panels, Adjustable Widths & Filters
   const [leftOpen, setLeftOpen] = useState<boolean>(true);
@@ -483,7 +196,10 @@ export function DissectionLabView({
   });
   const [resizingPanel, setResizingPanel] = useState<'left' | 'right' | null>(null);
   const workspaceRef = useRef<HTMLDivElement | null>(null);
-  const [dockCollapsed, setDockCollapsed] = useState<boolean>(false);
+  const [dockCollapsed, setDockCollapsed] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false,
+  );
+  const [mobilePane, setMobilePane] = useState<'atlas' | 'workbench'>('workbench');
   const [structuresCollapsed, setStructuresCollapsed] = useState<boolean>(false);
   const [collapsedMuscleGroups, setCollapsedMuscleGroups] = useState<Record<string, boolean>>({});
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -497,9 +213,21 @@ export function DissectionLabView({
     el.style.setProperty('--right-panel-w', `${rightPanelWidth}px`);
   }, [leftPanelWidth, rightPanelWidth]);
 
-  // Reset muscle group collapse state when switching packs
+  // Auto-collapse the floating Tools rail on narrow mobile viewports so the 3D specimen gets full width
+  useEffect(() => {
+    const onResize = () => {
+      if (window.innerWidth < 768) {
+        setDockCollapsed(true);
+      }
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // Reset muscle group collapse state & active vessel loops when switching packs
   useEffect(() => {
     setCollapsedMuscleGroups({});
+    setVesselRetractions([]);
   }, [activePackKey]);
 
   const startPanelResize = useCallback(
@@ -681,31 +409,8 @@ export function DissectionLabView({
     [activePlan],
   );
 
-  // Region & Active 3D Orthopaedic Fracture Pattern
-  const regionFractures = useMemo(
-    () => getFracturesForRegion(activeRegionId),
-    [activeRegionId],
-  );
-  const activeFracture: OrthopaedicFracturePattern | null = useMemo(
-    () => getFractureById(activeFractureId),
-    [activeFractureId],
-  );
-
-  // Frame camera accurately onto the fracture site whenever fracture or matching pack loads
-  useEffect(() => {
-    if (activeProcedureId) return;
-    if (!loadedPack || !activeFracture) return;
-    if (loadedPack.packKey !== activeFracture.packKey) return;
-    const view: RadiographicViewKey = activeViewKey ?? 'oblique';
-    const cam = computeFractureCamera(loadedPack, activeFracture, view);
-    setCameraRequest({ ...cam, key: Date.now() });
-    // Only auto-reframe when fracture or loaded pack changes (explicit view clicks set camera directly)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeFracture, loadedPack, activeProcedureId]);
-
   // Apply stage angle & operative camera whenever user steps between surgical stages
   useEffect(() => {
-    if (activeProcedureId) return;
     if (!loadedPack || !activeStage) return;
     if (activeStage.recommendedAngleDeg !== undefined) {
       setAngleDeg(activeStage.recommendedAngleDeg);
@@ -718,7 +423,7 @@ export function DissectionLabView({
       );
       setCameraRequest({ ...cam, key: Date.now() });
     }
-  }, [activeStage, loadedPack, activeProcedureId]);
+  }, [activeStage, loadedPack]);
 
   const packNeurovascular = useMemo(
     () => (loadedPack ? getNeurovascularForPack(loadedPack.packKey) : []),
@@ -750,214 +455,10 @@ export function DissectionLabView({
     return m;
   }, [loadedPack]);
 
-  // Active Phase 5/6 Surgical Procedure Definition & Current Step
-  const activeProcedure: SurgicalProcedureDefinition | null = useMemo(
-    () => (activeProcedureId ? getProcedureById(activeProcedureId) : null),
-    [activeProcedureId],
+  const dynamicNvMobilityNote = useMemo(
+    () => evaluateDynamicNvMobilityNote(activePackKey, angleDeg),
+    [activePackKey, angleDeg],
   );
-  const activeProcedureStep = useMemo(() => {
-    if (!activeProcedure) return null;
-    const clamped = Math.max(0, Math.min(activeProcedure.steps.length - 1, procedureStepIndex));
-    return activeProcedure.steps[clamped] ?? null;
-  }, [activeProcedure, procedureStepIndex]);
-
-  const activeInstruments: readonly SurgicalInstrumentId[] = useMemo(
-    () => (activeProcedureStep ? activeProcedureStep.instruments : []),
-    [activeProcedureStep],
-  );
-
-  // Lazy bone geometry & neurovascular spatial index for real-time screw safety audit
-  const boneGeometryMap = useMemo(() => {
-    const map = new Map<string, BoneGeometryData>();
-    if (!loadedPack || loadedPack.packKey !== 'ankle') return map;
-    for (const id of ['Tibia', 'Fibula', 'Talus']) {
-      const struct = loadedPack.meta.structures.find((s) => s.id === id);
-      if (struct) {
-        map.set(id, extractBoneGeometryData(loadedPack.bin, struct));
-      }
-    }
-    return map;
-  }, [loadedPack]);
-
-  const nvSpatialSamples = useMemo(
-    () => buildNeurovascularSpatialIndex(loadedNvOverlay),
-    [loadedNvOverlay],
-  );
-
-  // Dedicated Intramedullary Nailing real-bone canal analysis, entry grading & reaming fit
-  const tibialCanalMetrics = useMemo(() => {
-    const tibia = boneGeometryMap.get('Tibia');
-    if (!tibia) return null;
-    return analyzeTibialCanalGeometry(tibia);
-  }, [boneGeometryMap]);
-
-  const imEntryEval = useMemo(() => {
-    if (!tibialCanalMetrics) return null;
-    return evaluateEntryPointAccuracy(tibialCanalMetrics, imSession.entryMlMm, imSession.entryApMm);
-  }, [tibialCanalMetrics, imSession.entryMlMm, imSession.entryApMm]);
-
-  const imReamingEval = useMemo(() => {
-    if (!tibialCanalMetrics) return null;
-    return evaluateReamingClearance(imSession, tibialCanalMetrics);
-  }, [imSession, tibialCanalMetrics]);
-
-  const imStudioNailInstance = useMemo(
-    () => buildImNailingImplantInstance(imSession),
-    [imSession],
-  );
-
-  const effectivePlacedImplants = useMemo<readonly PlacedImplantInstance[]>(() => {
-    if (fixationMode === 'im_nail') {
-      return imStudioNailInstance ? [imStudioNailInstance] : [];
-    }
-    return placedImplants;
-  }, [fixationMode, imStudioNailInstance, placedImplants]);
-
-  const safetySummary: ConstructSafetySummary | null = useMemo(() => {
-    if (!loadedPack || loadedPack.packKey !== 'ankle' || effectivePlacedImplants.length === 0) {
-      return null;
-    }
-    if (boneGeometryMap.size === 0) return null;
-    return evaluateConstructSafety({
-      implants: effectivePlacedImplants,
-      bonesById: boneGeometryMap,
-      jointBone: boneGeometryMap.get('Talus') ?? null,
-      nvSamples: nvSpatialSamples,
-    });
-  }, [loadedPack, effectivePlacedImplants, boneGeometryMap, nvSpatialSamples]);
-
-  // Real Z-Anatomy far-cortex Depth Gauge measurement for the currently selected plate hole
-  const measuredHoleDepth = useMemo(() => {
-    if (fixationMode !== 'plate' || !selectedImplantId || !selectedHoleId) return null;
-    const inst = placedImplants.find((i) => i.instanceId === selectedImplantId);
-    if (!inst) return null;
-    const def = getImplantDefinitionById(inst.definitionId);
-    if (!def) return null;
-    const bone = boneGeometryMap.get(def.targetBoneId);
-    if (!bone) return null;
-    const placement = solveImplantPlacement(bone, inst, def);
-    const hole = placement.holes.find((h) => h.holeId === selectedHoleId);
-    const screw = inst.screws.find((s) => s.holeId === selectedHoleId);
-    if (!hole || !screw) return null;
-    const dir = applyPolyaxialOffsets(
-      hole.direction,
-      hole.tangent,
-      hole.binormal,
-      screw.pitchDeg,
-      screw.yawDeg,
-    );
-    return measureHoleDepthMm(bone, hole.origin, dir);
-  }, [fixationMode, selectedImplantId, selectedHoleId, placedImplants, boneGeometryMap]);
-
-  const imNailingOverlay = useMemo(() => {
-    if (fixationMode !== 'im_nail' || !tibialCanalMetrics || !imEntryEval) return null;
-    return {
-      session: imSession,
-      metrics: tibialCanalMetrics,
-      entryEval: imEntryEval,
-    };
-  }, [fixationMode, imSession, tibialCanalMetrics, imEntryEval]);
-
-  // Reframe C-Arm / Procedure camera when ankle pack finishes loading during a procedure
-  useEffect(() => {
-    if (!loadedPack || !activeProcedure || !activeProcedureStep) return;
-    if (loadedPack.packKey !== activeProcedure.packKey) return;
-    const preset = activeCameraPreset ?? activeProcedureStep.cameraPreset;
-    const cam = computeProcedureCamera(loadedPack, preset, placedImplants);
-    setCameraRequest({ ...cam, key: Date.now() });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loadedPack, activeProcedureId]);
-
-  // Reframe IM Nailing camera cleanly when ankle pack loads while IM Nailing studio is active
-  useEffect(() => {
-    if (fixationMode !== 'im_nail' || !loadedPack || loadedPack.packKey !== 'ankle') return;
-    const stageMeta = IM_NAILING_STAGES.find((s) => s.id === imSession.stage);
-    const preset = activeCameraPreset ?? stageMeta?.recommendedCamera ?? 'ap';
-    const cam = computeImNailingCamera(loadedPack, imSession.stage, preset);
-    setCameraRequest({ ...cam, key: Date.now() });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loadedPack, fixationMode]);
-
-  // Smooth staged Reduction Demonstration playback (lightweight 40ms interval, non-destructive)
-  useEffect(() => {
-    if (!demoPlaying || !activeDemoId || !activeFracture || reductionLocked) return;
-    const preset =
-      REDUCTION_MANEUVER_PRESETS.find((p) => p.id === activeDemoId) ??
-      REDUCTION_MANEUVER_PRESETS[0];
-    const allFrags = getAllFragmentsForFracture(activeFracture);
-    const stepT = 40 / Math.max(800, preset.durationMs);
-    const timer = window.setInterval(() => {
-      setDemoProgress((prev) => {
-        const nextT = Math.min(1, prev + stepT);
-        const evaluated = evaluateReductionManeuverAtTime(allFrags, activeDemoId, nextT);
-        setReductionProgress(evaluated.reductionProgress);
-        setFragmentOverrides(evaluated.fragmentOverrides);
-        setDemoPhaseLabel(evaluated.activePhaseLabel);
-        setDemoPhaseDetail(evaluated.activePhaseDetail);
-        if (nextT >= 1) {
-          setDemoPlaying(false);
-        }
-        return nextT;
-      });
-    }, 40);
-    return () => window.clearInterval(timer);
-  }, [demoPlaying, activeDemoId, activeFracture, reductionLocked]);
-
-  // Smooth Per-Hole Instrument stroke playback (Drill Sleeve, Power Drill, Depth Gauge, Screwdriver)
-  useEffect(() => {
-    if (!holeToolRunning || !activeHoleInstrument || activeHoleInstrument.tool === 'none') return;
-    const timer = window.setInterval(() => {
-      setActiveHoleInstrument((prev) => {
-        if (!prev || prev.tool === 'none') {
-          setHoleToolRunning(false);
-          return prev;
-        }
-        const nextP = Math.min(1, Number((prev.progress + 0.045).toFixed(3)));
-        if (prev.tool === 'screwdriver') {
-          setPlacedImplants((impls) =>
-            impls.map((item) =>
-              item.instanceId !== prev.instanceId
-                ? item
-                : {
-                    ...item,
-                    screws: item.screws.map((s) =>
-                      s.holeId === prev.holeId
-                        ? { ...s, enabled: true, insertionProgress: nextP }
-                        : s,
-                    ),
-                  },
-            ),
-          );
-        }
-        if (nextP >= 1) {
-          setHoleToolRunning(false);
-        }
-        return { ...prev, progress: nextP };
-      });
-    }, 45);
-    return () => window.clearInterval(timer);
-  }, [holeToolRunning, activeHoleInstrument?.tool, activeHoleInstrument?.instanceId, activeHoleInstrument?.holeId]);
-
-  // Smooth IM Nailing Guidewire / Flexible Reamer / Tibial Nail advancement playback
-  useEffect(() => {
-    if (!imAnimatingKind) return;
-    const timer = window.setInterval(() => {
-      setImSession((prev) => {
-        const key =
-          imAnimatingKind === 'guidewire'
-            ? 'guidewireProgress'
-            : imAnimatingKind === 'reamer'
-              ? 'reamerProgress'
-              : 'nailInsertionProgress';
-        const nextVal = Math.min(1, Number((prev[key] + 0.04).toFixed(3)));
-        if (nextVal >= 1) {
-          setImAnimatingKind(null);
-        }
-        return { ...prev, [key]: nextVal };
-      });
-    }, 45);
-    return () => window.clearInterval(timer);
-  }, [imAnimatingKind]);
 
   // Combined peeled IDs = active surgical stage peeled + manual click-to-peel stack
   const effectivePeeledIds = useMemo(() => {
@@ -971,21 +472,10 @@ export function DissectionLabView({
   const effectiveGhostedIds = activeStage ? activeStage.ghostedIds : [];
   const effectiveRetracted = activeStage ? activeStage.retracted : [];
   const effectiveHighlightedIds = activeStage ? activeStage.highlightIds : [];
-  const effectiveDangerNvIds = useMemo(() => {
-    const set = new Set<string>(activeStage ? activeStage.dangerNeurovascularIds : []);
-    if (activeProcedureStep && loadedNvOverlay) {
-      for (const risk of activeProcedureStep.structuresAtRisk) {
-        const key = risk.toLowerCase();
-        for (const nvStruct of loadedNvOverlay.meta.structures) {
-          const sName = (nvStruct.name || nvStruct.id).toLowerCase();
-          if (sName.includes(key) || key.includes(sName.replace(/\s*\([^)]+\)\s*$/, ''))) {
-            set.add(nvStruct.id);
-          }
-        }
-      }
-    }
-    return Array.from(set);
-  }, [activeStage, activeProcedureStep, loadedNvOverlay]);
+  const effectiveDangerNvIds = useMemo(
+    () => (activeStage ? [...activeStage.dangerNeurovascularIds] : []),
+    [activeStage],
+  );
 
   const matchedDangerOverlayIds = useMemo(
     () => matchDangerIdsToOverlayIds(effectiveDangerNvIds, nvOverlayStructures),
@@ -1068,21 +558,31 @@ export function DissectionLabView({
     setActiveApproachId(null);
     setStageIndex(0);
     setSelectedProcedureId(null);
-    setActiveFractureId(null);
-    setSelectedFragmentId(null);
-    setFragmentOverrides({});
-    setCompareGhost(false);
-    setActiveViewKey(null);
-    if (regionId !== 'ankle') {
-      setActiveProcedureId(null);
-      setProcedurePlaying(false);
-      setPlacedImplants([]);
-      setSelectedImplantId(null);
-      setSelectedHoleId(null);
-      setFluoroscopyMode(false);
-      setActiveCameraPreset(null);
-    }
   };
+
+  const handleToggleVesselRetraction = useCallback(
+    (nvId: string) => {
+      const nvStruct = nvOverlayById.get(nvId);
+      if (!nvStruct) return;
+      setVesselRetractions((prev) => {
+        if (prev.some((v) => v.id === nvId)) {
+          return prev.filter((v) => v.id !== nvId);
+        }
+        const rig =
+          loadedPack && loadedNvOverlay
+            ? buildPackNvSkinRig(loadedPack, loadedNvOverlay)
+            : null;
+        const bind = rig?.binds.get(nvId);
+        const boneCenter =
+          rig && bind
+            ? rig.segmentCentroids[bind.primarySegmentIndex] ?? loadedPack?.meta.jointCenter ?? [0, 0, 0]
+            : loadedPack?.meta.jointCenter ?? [0, 0, 0];
+        const spec = computeDefaultVesselRetraction(nvStruct, bind, boneCenter, 9);
+        return [...prev, spec];
+      });
+    },
+    [nvOverlayById, loadedPack, loadedNvOverlay],
+  );
 
   const handleSelectFullBody = () => {
     setActivePackKey('body');
@@ -1091,730 +591,7 @@ export function DissectionLabView({
     setManualPeelStack([]);
     setSelectedId(null);
     setIsolatedId(null);
-    setActiveFractureId(null);
-    setSelectedFragmentId(null);
-    setFragmentOverrides({});
-    setActiveViewKey(null);
-    setActiveProcedureId(null);
-    setProcedurePlaying(false);
-    setPlacedImplants([]);
-    setSelectedImplantId(null);
-    setSelectedHoleId(null);
-    setFluoroscopyMode(false);
-    setActiveCameraPreset(null);
   };
-
-  // Fracture Engine Handlers
-  const handleSelectFracture = (fractureId: string) => {
-    const fx = getFractureById(fractureId);
-    if (!fx) return;
-    setActiveRegionId(fx.regionId);
-    if (activePackKey !== fx.packKey) {
-      setActivePackKey(fx.packKey);
-    }
-    setActiveFractureId(fx.id);
-    setReductionLocked(false);
-    setActiveDemoId(null);
-    setDemoPlaying(false);
-    setDemoProgress(0);
-    setDemoPhaseLabel(null);
-    setDemoPhaseDetail(null);
-    setReductionProgress(0);
-    setFragmentOverrides({});
-    setCompareGhost(false);
-    const frags = getAllFragmentsForFracture(fx);
-    const firstDisplaced = frags.find((f) => f.role !== 'reference') ?? frags[0] ?? null;
-    setSelectedFragmentId(firstDisplaced?.id ?? null);
-    setActiveViewKey('oblique');
-    setSelectedId(null);
-    setIsolatedId(null);
-    setVisibleTissues((prev) => ({ ...prev, bone: true }));
-    setRightOpen(true);
-    setRightWorkbenchTab('fractures');
-  };
-
-  const handleClearFracture = () => {
-    setActiveFractureId(null);
-    setSelectedFragmentId(null);
-    setFragmentOverrides({});
-    setReductionLocked(false);
-    setActiveDemoId(null);
-    setDemoPlaying(false);
-    setDemoPhaseLabel(null);
-    setDemoPhaseDetail(null);
-    setActiveViewKey(null);
-  };
-
-  const handleChangeReduction = (nextProgress: number) => {
-    if (reductionLocked) return;
-    setDemoPlaying(false);
-    setReductionProgress(nextProgress);
-  };
-
-  const handleToggleReductionLock = () => {
-    setDemoPlaying(false);
-    setReductionLocked((v) => !v);
-  };
-
-  const handleStartReductionDemo = (maneuverId: ReductionManeuverId) => {
-    if (reductionLocked || !activeFracture) return;
-    const allFrags = getAllFragmentsForFracture(activeFracture);
-    const initial = evaluateReductionManeuverAtTime(allFrags, maneuverId, 0);
-    setActiveDemoId(maneuverId);
-    setDemoProgress(0);
-    setReductionProgress(initial.reductionProgress);
-    setFragmentOverrides(initial.fragmentOverrides);
-    setDemoPhaseLabel(initial.activePhaseLabel);
-    setDemoPhaseDetail(initial.activePhaseDetail);
-    setDemoPlaying(true);
-  };
-
-  const handleToggleDemoPlay = () => {
-    if (reductionLocked || !activeDemoId || !activeFracture) return;
-    if (demoPlaying) {
-      setDemoPlaying(false);
-      return;
-    }
-    if (demoProgress >= 0.99) {
-      handleStartReductionDemo(activeDemoId);
-    } else {
-      setDemoPlaying(true);
-    }
-  };
-
-  const handleStopReductionDemo = () => {
-    setDemoPlaying(false);
-    setActiveDemoId(null);
-    setDemoPhaseLabel(null);
-    setDemoPhaseDetail(null);
-  };
-
-  const handleSelectRadiographicView = (view: RadiographicViewKey) => {
-    setActiveViewKey(view);
-    if (loadedPack && activeFracture && loadedPack.packKey === activeFracture.packKey) {
-      const cam = computeFractureCamera(loadedPack, activeFracture, view);
-      setCameraRequest({ ...cam, key: Date.now() });
-    }
-  };
-
-  const handleChangeFragmentOverride = (
-    fragmentId: string,
-    axis: keyof FragmentTransformDelta,
-    value: number,
-  ) => {
-    if (reductionLocked) return;
-    setDemoPlaying(false);
-    setFragmentOverrides((prev) => ({
-      ...prev,
-      [fragmentId]: {
-        ...(prev[fragmentId] ?? {}),
-        [axis]: value,
-      },
-    }));
-  };
-
-  const handleResetFragment = (fragmentId: string) => {
-    if (reductionLocked) return;
-    setFragmentOverrides((prev) => {
-      const next = { ...prev };
-      delete next[fragmentId];
-      return next;
-    });
-  };
-
-  const handleResetAllFragmentOverrides = () => {
-    if (reductionLocked) return;
-    setFragmentOverrides({});
-  };
-
-  const handleSaveFractureCase = (name: string) => {
-    if (!activeFracture) return;
-    const next = saveFractureCase({
-      name,
-      fractureId: activeFracture.id,
-      regionId: activeFracture.regionId,
-      packKey: activeFracture.packKey,
-      reductionProgress,
-      reductionLocked,
-      fragmentOverrides,
-      showFractureLines,
-      compareGhost,
-      ghostSoftTissue: ghostSoftTissueForFracture,
-    });
-    setSavedFractureCases(next);
-  };
-
-  const handleLoadFractureCase = (saved: SavedFractureCase) => {
-    const fx = getFractureById(saved.fractureId);
-    if (!fx) return;
-    setActiveRegionId(fx.regionId);
-    if (activePackKey !== fx.packKey) {
-      setActivePackKey(fx.packKey);
-    }
-    setActiveFractureId(fx.id);
-    setDemoPlaying(false);
-    setActiveDemoId(null);
-    setDemoPhaseLabel(null);
-    setDemoPhaseDetail(null);
-    setReductionProgress(saved.reductionProgress);
-    setReductionLocked(Boolean(saved.reductionLocked));
-    setFragmentOverrides(saved.fragmentOverrides);
-    setShowFractureLines(saved.showFractureLines);
-    setCompareGhost(saved.compareGhost);
-    setGhostSoftTissueForFracture(saved.ghostSoftTissue);
-    const frags = getAllFragmentsForFracture(fx);
-    const firstDisplaced = frags.find((f) => f.role !== 'reference') ?? frags[0] ?? null;
-    setSelectedFragmentId(firstDisplaced?.id ?? null);
-    setSelectedId(null);
-    setIsolatedId(null);
-    setRightOpen(true);
-    setRightWorkbenchTab('fractures');
-  };
-
-  const handleDeleteFractureCase = (id: string) => {
-    deleteFractureCase(id);
-    setSavedFractureCases((prev) => prev.filter((c) => c.id !== id));
-  };
-
-  // Phase 4–6: Surgical Procedure & Modular Implant Engine Handlers
-  const applyProcedureStepState = useCallback(
-    (proc: SurgicalProcedureDefinition, idx: number, packForCam: LoadedBodyBookPack | null) => {
-      const clamped = Math.max(0, Math.min(proc.steps.length - 1, idx));
-      const step = proc.steps[clamped];
-      if (!step) return;
-
-      setProcedureStepIndex(clamped);
-      setStageIndex(step.approachStageIndex);
-      setShowIncisionLine(step.showIncision);
-      setGhostSoftTissueForFracture(step.ghostSoftTissue);
-      setReductionProgress(step.targetReductionProgress);
-      setFragmentOverrides({});
-      setShowTrajectoryRays(step.showTrajectoryRays);
-      setFluoroscopyMode(step.enableFluoroscopy);
-      setActiveCameraPreset(step.cameraPreset);
-
-      const stepImplants = buildImplantsForProcedureStep(proc, clamped);
-      setPlacedImplants(stepImplants);
-      const primaryImplant =
-        stepImplants.find((i) => {
-          const d = getImplantDefinitionById(i.definitionId);
-          return d?.family === 'locking_plate' || d?.family === 'im_nail';
-        }) ?? stepImplants[0];
-      setSelectedImplantId((prev) => {
-        if (prev && stepImplants.some((i) => i.instanceId === prev)) {
-          const prevDef = getImplantDefinitionById(
-            stepImplants.find((i) => i.instanceId === prev)!.definitionId,
-          );
-          if (prevDef?.family === 'locking_plate' || prevDef?.family === 'im_nail') {
-            return prev;
-          }
-        }
-        return primaryImplant?.instanceId ?? null;
-      });
-      setSelectedHoleId(null);
-
-      if (packForCam && packForCam.packKey === proc.packKey) {
-        const cam = computeProcedureCamera(packForCam, step.cameraPreset, stepImplants);
-        setCameraRequest({ ...cam, key: Date.now() });
-      }
-    },
-    [],
-  );
-
-  const handleStartProcedure = useCallback(
-    (procedureId: string) => {
-      const proc = getProcedureById(procedureId);
-      if (!proc) return;
-      setActiveProcedureId(proc.id);
-      setProcedurePlaying(false);
-      setActiveRegionId(proc.regionId);
-      if (activePackKey !== proc.packKey) {
-        setActivePackKey(proc.packKey);
-      }
-      setActiveFractureId(proc.fractureId);
-      setActiveApproachId(proc.approachId);
-      setSelectedId(null);
-      setIsolatedId(null);
-      setManualPeelStack([]);
-      setVisibleTissues(DEFAULT_TISSUES);
-      setRightOpen(true);
-      setRightWorkbenchTab('implants');
-      applyProcedureStepState(proc, 0, loadedPack);
-    },
-    [activePackKey, loadedPack, applyProcedureStepState],
-  );
-
-  const handleSelectProcedureStep = useCallback(
-    (nextIndex: number) => {
-      if (!activeProcedure) return;
-      setProcedurePlaying(false);
-      applyProcedureStepState(activeProcedure, nextIndex, loadedPack);
-    },
-    [activeProcedure, loadedPack, applyProcedureStepState],
-  );
-
-  const handleReplayProcedureStep = useCallback(() => {
-    if (!activeProcedure) return;
-    setProcedurePlaying(false);
-    applyProcedureStepState(activeProcedure, procedureStepIndex, loadedPack);
-  }, [activeProcedure, procedureStepIndex, loadedPack, applyProcedureStepState]);
-
-  const handleExitProcedure = useCallback(() => {
-    setActiveProcedureId(null);
-    setProcedurePlaying(false);
-    setProcedureStepIndex(0);
-    setFluoroscopyMode(false);
-    setActiveCameraPreset(null);
-  }, []);
-
-  // Auto-advance timer when Play is active in ProcedureStepDock
-  useEffect(() => {
-    if (!procedurePlaying || !activeProcedure) return;
-    if (procedureStepIndex >= activeProcedure.steps.length - 1) {
-      setProcedurePlaying(false);
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      applyProcedureStepState(activeProcedure, procedureStepIndex + 1, loadedPack);
-    }, 3200);
-    return () => window.clearTimeout(timer);
-  }, [procedurePlaying, activeProcedure, procedureStepIndex, loadedPack, applyProcedureStepState]);
-
-  const handleSelectProcedureCamera = useCallback(
-    (preset: ProcedureCameraPreset) => {
-      setActiveCameraPreset(preset);
-      if (loadedPack && loadedPack.packKey === 'ankle') {
-        const cam = computeProcedureCamera(loadedPack, preset, placedImplants);
-        setCameraRequest({ ...cam, key: Date.now() });
-      }
-    },
-    [loadedPack, placedImplants],
-  );
-
-  const handleAddImplant = useCallback(
-    (definitionId: string) => {
-      const def = getImplantDefinitionById(definitionId);
-      if (!def) return;
-      if (activeRegionId !== def.regionId) {
-        setActiveRegionId(def.regionId);
-      }
-      if (activePackKey !== def.packKey) {
-        setActivePackKey(def.packKey);
-      }
-      setVisibleTissues((prev) => ({ ...prev, bone: true }));
-      setGhostSoftTissueForFracture(true);
-      const created = createPlacedImplantInstance(definitionId);
-      if (!created) return;
-      setPlacedImplants((prev) => [...prev, created]);
-      setSelectedImplantId(created.instanceId);
-      setSelectedHoleId(null);
-      setRightOpen(true);
-      setRightWorkbenchTab('implants');
-    },
-    [activeRegionId, activePackKey],
-  );
-
-  const handleRemoveImplant = useCallback((instanceId: string) => {
-    setPlacedImplants((prev) => {
-      const next = prev.filter((item) => item.instanceId !== instanceId);
-      setSelectedImplantId((cur) =>
-        cur === instanceId ? next[0]?.instanceId ?? null : cur,
-      );
-      return next;
-    });
-    setSelectedHoleId(null);
-  }, []);
-
-  const handleToggleImplantVisible = useCallback((instanceId: string) => {
-    setPlacedImplants((prev) =>
-      prev.map((item) =>
-        item.instanceId === instanceId ? { ...item, visible: !item.visible } : item,
-      ),
-    );
-  }, []);
-
-  const handleChangeImplantVariant = useCallback((instanceId: string, variantId: string) => {
-    setPlacedImplants((prev) =>
-      prev.map((item) => {
-        if (item.instanceId !== instanceId) return item;
-        const fresh = createPlacedImplantInstance(item.definitionId, { variantId });
-        if (!fresh) return item;
-        return {
-          ...item,
-          variantId,
-          screws: fresh.screws,
-        };
-      }),
-    );
-    setSelectedHoleId(null);
-  }, []);
-
-  const handleChangeImplantFinish = useCallback((instanceId: string, finish: ImplantFinish) => {
-    setPlacedImplants((prev) =>
-      prev.map((item) =>
-        item.instanceId === instanceId ? { ...item, finish } : item,
-      ),
-    );
-  }, []);
-
-  const handleSnapImplantToBone = useCallback((instanceId: string) => {
-    setPlacedImplants((prev) =>
-      prev.map((item) =>
-        item.instanceId === instanceId
-          ? {
-              ...item,
-              delta: { txMm: 0, tyMm: 0, tzMm: 0, rxDeg: 0, ryDeg: 0, rzDeg: 0 },
-            }
-          : item,
-      ),
-    );
-  }, []);
-
-  const handleChangeImplantDelta = useCallback(
-    (instanceId: string, axis: keyof ImplantTransformDelta, value: number) => {
-      setPlacedImplants((prev) =>
-        prev.map((item) =>
-          item.instanceId === instanceId
-            ? { ...item, delta: { ...item.delta, [axis]: value } }
-            : item,
-        ),
-      );
-    },
-    [],
-  );
-
-  const handleToggleScrewEnabled = useCallback((instanceId: string, holeId: string) => {
-    setPlacedImplants((prev) =>
-      prev.map((item) => {
-        if (item.instanceId !== instanceId) return item;
-        return {
-          ...item,
-          screws: item.screws.map((s) =>
-            s.holeId === holeId ? { ...s, enabled: !s.enabled } : s,
-          ),
-        };
-      }),
-    );
-  }, []);
-
-  const handleChangeScrewKind = useCallback(
-    (instanceId: string, holeId: string, kind: ScrewKind) => {
-      setPlacedImplants((prev) =>
-        prev.map((item) => {
-          if (item.instanceId !== instanceId) return item;
-          return {
-            ...item,
-            screws: item.screws.map((s) =>
-              s.holeId === holeId ? { ...s, kind } : s,
-            ),
-          };
-        }),
-      );
-    },
-    [],
-  );
-
-  const handleChangeScrewLength = useCallback(
-    (instanceId: string, holeId: string, lengthMm: number) => {
-      setPlacedImplants((prev) =>
-        prev.map((item) => {
-          if (item.instanceId !== instanceId) return item;
-          return {
-            ...item,
-            screws: item.screws.map((s) =>
-              s.holeId === holeId ? { ...s, lengthMm } : s,
-            ),
-          };
-        }),
-      );
-    },
-    [],
-  );
-
-  const handleChangeScrewAngle = useCallback(
-    (
-      instanceId: string,
-      holeId: string,
-      axis: 'pitchDeg' | 'yawDeg',
-      value: number,
-    ) => {
-      setPlacedImplants((prev) =>
-        prev.map((item) => {
-          if (item.instanceId !== instanceId) return item;
-          return {
-            ...item,
-            screws: item.screws.map((s) =>
-              s.holeId === holeId ? { ...s, [axis]: value } : s,
-            ),
-          };
-        }),
-      );
-    },
-    [],
-  );
-
-  const handleSaveImplantConstruct = useCallback(
-    (name: string) => {
-      if (placedImplants.length === 0) return;
-      const next = saveImplantConstruct({
-        name,
-        regionId: activeRegionId,
-        packKey: activePackKey,
-        fractureId: activeFractureId,
-        reductionProgress,
-        implants: placedImplants,
-        fluoroscopyMode,
-      });
-      setSavedConstructs(next);
-    },
-    [
-      placedImplants,
-      activeRegionId,
-      activePackKey,
-      activeFractureId,
-      reductionProgress,
-      fluoroscopyMode,
-    ],
-  );
-
-  const handleLoadImplantConstruct = useCallback((saved: SavedImplantConstruct) => {
-    setActiveProcedureId(null);
-    setProcedurePlaying(false);
-    setActiveRegionId(saved.regionId);
-    setActivePackKey(saved.packKey);
-    setActiveFractureId(saved.fractureId);
-    setReductionProgress(saved.reductionProgress);
-    setPlacedImplants(saved.implants);
-    setSelectedImplantId(saved.implants[0]?.instanceId ?? null);
-    setSelectedHoleId(null);
-    setGhostSoftTissueForFracture(true);
-    setRightOpen(true);
-    setRightWorkbenchTab('implants');
-  }, []);
-
-  const handleDeleteImplantConstruct = useCallback((id: string) => {
-    deleteImplantConstruct(id);
-    setSavedConstructs((prev) => prev.filter((c) => c.id !== id));
-  }, []);
-
-  const handleClearAllImplants = useCallback(() => {
-    setPlacedImplants([]);
-    setSelectedImplantId(null);
-    setSelectedHoleId(null);
-    setActiveHoleInstrument(null);
-    setHoleToolRunning(false);
-  }, []);
-
-  // Per-Hole Interactive Plate Instrumentation Handlers
-  const handleSelectHoleTool = useCallback(
-    (instanceId: string, holeId: string, tool: HoleInstrumentTool) => {
-      setHoleToolRunning(false);
-      if (tool === 'none') {
-        setActiveHoleInstrument(null);
-        return;
-      }
-      const initialProgress = tool === 'depth_gauge' ? 1.0 : tool === 'drill_sleeve' ? 1.0 : 0.72;
-      setActiveHoleInstrument({ instanceId, holeId, tool, progress: initialProgress });
-      if (tool === 'screwdriver') {
-        setPlacedImplants((prev) =>
-          prev.map((item) =>
-            item.instanceId !== instanceId
-              ? item
-              : {
-                  ...item,
-                  screws: item.screws.map((s) =>
-                    s.holeId === holeId
-                      ? { ...s, enabled: true, insertionProgress: initialProgress }
-                      : s,
-                  ),
-                },
-          ),
-        );
-      }
-    },
-    [],
-  );
-
-  const handleChangeHoleToolProgress = useCallback((progress: number) => {
-    setHoleToolRunning(false);
-    setActiveHoleInstrument((prev) => {
-      if (!prev) return prev;
-      if (prev.tool === 'screwdriver') {
-        setPlacedImplants((impls) =>
-          impls.map((item) =>
-            item.instanceId !== prev.instanceId
-              ? item
-              : {
-                  ...item,
-                  screws: item.screws.map((s) =>
-                    s.holeId === prev.holeId
-                      ? { ...s, enabled: true, insertionProgress: progress }
-                      : s,
-                  ),
-                },
-          ),
-        );
-      }
-      return { ...prev, progress };
-    });
-  }, []);
-
-  const handleRunHoleToolAnimation = useCallback(() => {
-    setActiveHoleInstrument((prev) => {
-      if (!prev || prev.tool === 'none') return prev;
-      if (holeToolRunning) {
-        setHoleToolRunning(false);
-        return prev;
-      }
-      const restartFrom = prev.progress >= 0.96 ? 0.05 : prev.progress;
-      setHoleToolRunning(true);
-      return { ...prev, progress: restartFrom };
-    });
-  }, [holeToolRunning]);
-
-  // Dedicated 6-Stage Intramedullary Nailing Studio Handlers
-  const handleSelectFixationMode = useCallback(
-    (nextMode: 'plate' | 'im_nail') => {
-      setFixationMode(nextMode);
-      setHoleToolRunning(false);
-      setImAnimatingKind(null);
-      if (nextMode === 'im_nail') {
-        setActiveProcedureId(null);
-        setProcedurePlaying(false);
-        setActiveHoleInstrument(null);
-        setActiveRegionId('ankle');
-        if (activePackKey !== 'ankle') {
-          setActivePackKey('ankle');
-        }
-        setVisibleTissues((prev) => ({ ...prev, bone: true }));
-        setGhostSoftTissueForFracture(true);
-        const stageMeta = IM_NAILING_STAGES.find((s) => s.id === imSession.stage);
-        const preset = stageMeta?.recommendedCamera ?? 'ap';
-        setActiveCameraPreset(preset);
-        setFluoroscopyMode(stageMeta?.recommendedFluoroscopy ?? false);
-        if (loadedPack && loadedPack.packKey === 'ankle') {
-          const cam = computeImNailingCamera(loadedPack, imSession.stage, preset);
-          setCameraRequest({ ...cam, key: Date.now() });
-        }
-      }
-    },
-    [activePackKey, loadedPack, imSession.stage],
-  );
-
-  const handleSelectImStage = useCallback(
-    (nextStage: ImNailingStageId) => {
-      setImAnimatingKind(null);
-      setImSession((prev) => transitionImNailingStage(prev, nextStage));
-      const meta = IM_NAILING_STAGES.find((s) => s.id === nextStage);
-      if (meta) {
-        setActiveCameraPreset(meta.recommendedCamera);
-        setFluoroscopyMode(meta.recommendedFluoroscopy);
-        if (loadedPack && loadedPack.packKey === 'ankle') {
-          const cam = computeImNailingCamera(loadedPack, nextStage, meta.recommendedCamera);
-          setCameraRequest({ ...cam, key: Date.now() });
-        }
-      }
-    },
-    [loadedPack],
-  );
-
-  const handleRunImAnimation = useCallback(
-    (kind: 'guidewire' | 'reamer' | 'nail') => {
-      if (imAnimatingKind === kind) {
-        setImAnimatingKind(null);
-        return;
-      }
-      setImSession((prev) => {
-        if (kind === 'guidewire' && prev.guidewireProgress >= 0.96) {
-          return { ...prev, guidewireProgress: 0.05 };
-        }
-        if (kind === 'reamer' && prev.reamerProgress >= 0.96) {
-          return { ...prev, reamerProgress: 0.05 };
-        }
-        if (kind === 'nail' && prev.nailInsertionProgress >= 0.96) {
-          return { ...prev, nailInsertionProgress: 0.1 };
-        }
-        return prev;
-      });
-      setImAnimatingKind(kind);
-    },
-    [imAnimatingKind],
-  );
-
-  const handleToggleImBolt = useCallback((holeId: string) => {
-    setImSession((prev) => ({
-      ...prev,
-      bolts: prev.bolts.map((b) =>
-        b.holeId === holeId ? { ...b, enabled: !b.enabled } : b,
-      ),
-    }));
-  }, []);
-
-  const handleChangeImBoltLength = useCallback((holeId: string, lengthMm: number) => {
-    setImSession((prev) => ({
-      ...prev,
-      bolts: prev.bolts.map((b) =>
-        b.holeId === holeId ? { ...b, lengthMm } : b,
-      ),
-    }));
-  }, []);
-
-  const handleChangeImBoltAngle = useCallback(
-    (holeId: string, axis: 'pitchDeg' | 'yawDeg', value: number) => {
-      setImSession((prev) => ({
-        ...prev,
-        bolts: prev.bolts.map((b) =>
-          b.holeId === holeId ? { ...b, [axis]: value } : b,
-        ),
-      }));
-    },
-    [],
-  );
-
-  const handleSelectImCameraPreset = useCallback(
-    (preset: ProcedureCameraPreset) => {
-      setActiveCameraPreset(preset);
-      if (loadedPack && loadedPack.packKey === 'ankle') {
-        const cam = computeImNailingCamera(loadedPack, imSession.stage, preset);
-        setCameraRequest({ ...cam, key: Date.now() });
-      }
-    },
-    [loadedPack, imSession.stage],
-  );
-
-  const handleSaveImCase = useCallback(
-    (name: string) => {
-      const next = saveImNailingCase({
-        name,
-        regionId: activeRegionId,
-        packKey: activePackKey,
-        fractureId: activeFractureId,
-        reductionProgress,
-        reductionLocked,
-        session: imSession,
-      });
-      setSavedImCases(next);
-    },
-    [activeRegionId, activePackKey, activeFractureId, reductionProgress, reductionLocked, imSession],
-  );
-
-  const handleLoadImCase = useCallback((saved: SavedImNailingCase) => {
-    setFixationMode('im_nail');
-    setActiveProcedureId(null);
-    setActiveRegionId(saved.regionId);
-    setActivePackKey(saved.packKey);
-    setActiveFractureId(saved.fractureId);
-    setReductionProgress(saved.reductionProgress);
-    setReductionLocked(saved.reductionLocked);
-    setImSession(saved.session);
-    setRightOpen(true);
-    setRightWorkbenchTab('implants');
-  }, []);
-
-  const handleDeleteImCase = useCallback((id: string) => {
-    deleteImNailingCase(id);
-    setSavedImCases((prev) => prev.filter((c) => c.id !== id));
-  }, []);
 
   const handleSelectApproach = (approachId: string, startStage = 0) => {
     const plan = getSurgicalPlanById(approachId);
@@ -1921,12 +698,8 @@ export function DissectionLabView({
     setVisibleTissues(DEFAULT_TISSUES);
     setClipping(DEFAULT_CLIPPING);
     setSlicePopoverOpen(false);
-    setFragmentOverrides({});
-    setReductionProgress(0);
-    if (activeFracture && loadedPack && loadedPack.packKey === activeFracture.packKey) {
-      const cam = computeFractureCamera(loadedPack, activeFracture, activeViewKey ?? 'oblique');
-      setCameraRequest({ ...cam, key: Date.now() });
-    } else if (activePlan) {
+    setVesselRetractions([]);
+    if (activePlan) {
       setStageIndex(0);
     } else if (loadedPack) {
       const [minA, maxA] = loadedPack.meta.range;
@@ -2008,18 +781,6 @@ export function DissectionLabView({
     [searchQuery],
   );
 
-  const fractureSearchResults = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (q.length < 2) return [];
-    return ORTHOPAEDIC_FRACTURE_CATALOG.filter(
-      (fx) =>
-        fx.name.toLowerCase().includes(q) ||
-        fx.shortName.toLowerCase().includes(q) ||
-        fx.aoCode.toLowerCase().includes(q) ||
-        fx.classification.toLowerCase().includes(q),
-    ).slice(0, 6);
-  }, [searchQuery]);
-
   const filteredLoadedStructures = useMemo(() => {
     if (!loadedPack) return [];
     const q = structureFilter.trim().toLowerCase();
@@ -2093,9 +854,9 @@ export function DissectionLabView({
         }`}
       >
         {/* PRIMARY WORKSPACE: Left Regions/Approaches/Structures + Vertical Tools Rail + Unobstructed 3D Stage */}
-        <div className="shrink-0 lg:shrink lg:flex-1 min-w-0 min-h-0 flex flex-col sm:flex-row sm:h-[calc(100vh-3.5rem)] lg:h-full sm:overflow-hidden">
-        {/* Compact Region Strip for narrow mobile screens (<640px) */}
-        <div className="sm:hidden shrink-0 bg-white border-b border-slate-200 px-2.5 py-1.5 flex items-center gap-1.5 overflow-x-auto">
+        <div className="shrink-0 lg:shrink lg:flex-1 min-w-0 min-h-0 flex flex-col lg:flex-row lg:h-full lg:overflow-hidden">
+        {/* Compact Region Strip for mobile & tablet screens (<1024px) */}
+        <div className="lg:hidden shrink-0 bg-white border-b border-slate-200 px-2.5 py-1.5 flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {DISSECTION_REGION_ORDER.map((rid) => {
             const r = DISSECTION_REGIONS[rid];
             const active = rid === activeRegionId && activePackKey !== 'body';
@@ -2104,7 +865,7 @@ export function DissectionLabView({
                 key={rid}
                 type="button"
                 onClick={() => handleSelectRegion(rid)}
-                className={`px-2.5 py-1 text-xs font-medium rounded-md border whitespace-nowrap shrink-0 transition-colors ${
+                className={`px-2.5 py-1.5 text-xs font-medium rounded-md border whitespace-nowrap shrink-0 transition-colors ${
                   active
                     ? 'bg-sky-600 text-white border-sky-600'
                     : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
@@ -2117,7 +878,7 @@ export function DissectionLabView({
           <button
             type="button"
             onClick={handleSelectFullBody}
-            className={`px-2.5 py-1 text-xs font-medium rounded-md border whitespace-nowrap shrink-0 ${
+            className={`px-2.5 py-1.5 text-xs font-medium rounded-md border whitespace-nowrap shrink-0 ${
               activePackKey === 'body'
                 ? 'bg-slate-900 text-white border-slate-900'
                 : 'bg-slate-50 text-slate-700 border-slate-200'
@@ -2132,7 +893,9 @@ export function DissectionLabView({
           <>
           <aside
             data-testid="left-dissection-sidebar"
-            className="order-2 sm:order-1 w-full sm:w-[var(--left-panel-w,268px)] shrink-0 bg-white border-t sm:border-t-0 flex flex-col min-h-0 sm:h-full overflow-hidden"
+            className={`${
+              mobilePane === 'atlas' ? 'flex' : 'hidden'
+            } lg:flex order-3 lg:order-1 w-full lg:w-[var(--left-panel-w,268px)] shrink-0 bg-white border-t lg:border-t-0 flex-col min-h-0 lg:h-full overflow-hidden`}
           >
             <div className="px-3.5 py-2.5 border-b border-slate-200 flex items-center justify-between gap-2">
               <div className="min-w-0">
@@ -2149,7 +912,7 @@ export function DissectionLabView({
                 type="button"
                 onClick={() => setLeftOpen(false)}
                 aria-label="Collapse atlas sidebar"
-                className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 hover:bg-slate-100"
+                className="hidden lg:inline-flex p-1.5 rounded-md text-slate-500 hover:text-slate-900 hover:bg-slate-100"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
@@ -2243,71 +1006,6 @@ export function DissectionLabView({
                     </div>
                   )}
               </section>
-
-              {/* All-Region 3D Orthopaedic Fractures Section */}
-              {activePackKey !== 'body' && (
-                <section data-testid="sidebar-fractures-section" className="p-3 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setFracturesCollapsed((c) => !c)}
-                      aria-expanded={!fracturesCollapsed}
-                      className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500 hover:text-slate-900"
-                    >
-                      {fracturesCollapsed ? (
-                        <ChevronDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      ) : (
-                        <ChevronUp className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      )}
-                      <Zap className="w-3.5 h-3.5 text-amber-600 shrink-0" aria-hidden="true" />
-                      Fractures ({regionFractures.length})
-                    </button>
-                    {activeFracture && (
-                      <button
-                        type="button"
-                        onClick={handleClearFracture}
-                        className="text-[11px] font-medium text-slate-500 hover:text-slate-900 hover:underline"
-                      >
-                        Intact
-                      </button>
-                    )}
-                  </div>
-
-                  {!fracturesCollapsed && (
-                    <div className="space-y-1 max-h-52 overflow-y-auto pr-0.5">
-                      {regionFractures.map((fx) => {
-                        const selected = activeFractureId === fx.id;
-                        return (
-                          <button
-                            key={fx.id}
-                            type="button"
-                            data-testid={`sidebar-fx-${fx.id}`}
-                            onClick={() => handleSelectFracture(fx.id)}
-                            aria-pressed={selected}
-                            className={`w-full text-left px-2.5 py-1.5 rounded-md border transition-colors ${
-                              selected
-                                ? 'bg-amber-50 border-amber-600 text-slate-950'
-                                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-slate-300'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-1.5">
-                              <span className="text-xs font-semibold truncate">
-                                {fx.shortName}
-                              </span>
-                              <span className="text-[10px] font-mono text-amber-800 shrink-0">
-                                {fx.aoCode}
-                              </span>
-                            </div>
-                            <p className="text-[10px] text-slate-500 truncate mt-0.5">
-                              {fx.classification}
-                            </p>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </section>
-              )}
 
               {/* Surgical Approaches & Detailed Dissection Steps (Left Sidebar) */}
               <section data-testid="sidebar-approaches-section" className="p-3 space-y-2.5">
@@ -2639,6 +1337,29 @@ export function DissectionLabView({
                               )}
                               <button
                                 type="button"
+                                data-testid={`nv-row-loop-${nv.id}`}
+                                onClick={() => {
+                                  setVisibleTissues((prev) => ({
+                                    ...prev,
+                                    [nv.kind === 'nerve' ? 'nerve' : 'vessel']: true,
+                                  }));
+                                  handleToggleVesselRetraction(nv.id);
+                                }}
+                                aria-label={
+                                  vesselRetractions.some((v) => v.id === nv.id)
+                                    ? `Release vessel loop on ${nv.name}`
+                                    : `Mobilize ${nv.name} with vessel loop`
+                                }
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 transition-colors ${
+                                  vesselRetractions.some((v) => v.id === nv.id)
+                                    ? 'bg-amber-600 text-white hover:bg-amber-700'
+                                    : 'text-slate-500 hover:text-amber-800 hover:bg-amber-50'
+                                }`}
+                              >
+                                {vesselRetractions.some((v) => v.id === nv.id) ? 'Looped' : 'Loop'}
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => {
                                   if (manualPeelStack.includes(nv.id)) {
                                     setManualPeelStack((prev) => prev.filter((x) => x !== nv.id));
@@ -2747,7 +1468,7 @@ export function DissectionLabView({
                 // Ignore storage errors
               }
             }}
-            className={`order-2 sm:order-1 hidden sm:flex w-1.5 shrink-0 cursor-col-resize select-none items-center justify-center transition-colors group ${
+            className={`order-3 lg:order-1 hidden lg:flex w-1.5 shrink-0 cursor-col-resize select-none items-center justify-center transition-colors group ${
               resizingPanel === 'left'
                 ? 'bg-sky-600'
                 : 'bg-slate-200/80 hover:bg-sky-500'
@@ -2764,17 +1485,66 @@ export function DissectionLabView({
           </>
         )}
 
+        {/* MOBILE / TABLET PANEL SWITCHER (<1024px): Switch cleanly between Atlas & Biomechanics */}
+        <div
+          data-testid="mobile-panel-switcher"
+          className="order-2 lg:hidden shrink-0 bg-white border-y border-slate-200 px-2.5 py-2"
+        >
+          <div
+            role="tablist"
+            aria-label="Mobile workspace panel switcher"
+            className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1 text-xs"
+          >
+            <button
+              type="button"
+              role="tab"
+              data-testid="mobile-pane-atlas"
+              aria-selected={mobilePane === 'atlas'}
+              onClick={() => {
+                setMobilePane('atlas');
+                setLeftOpen(true);
+              }}
+              className={`py-2 px-2 rounded-md font-medium transition-colors whitespace-nowrap truncate ${
+                mobilePane === 'atlas'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Atlas &amp; Approaches
+            </button>
+            <button
+              type="button"
+              role="tab"
+              data-testid="mobile-pane-biomechanics"
+              aria-selected={mobilePane === 'workbench'}
+              onClick={() => {
+                setMobilePane('workbench');
+                setRightOpen(true);
+              }}
+              className={`py-2 px-2 rounded-md font-medium transition-colors whitespace-nowrap truncate ${
+                mobilePane === 'workbench'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Biomechanics
+            </button>
+          </div>
+        </div>
+
         {/* CENTER: VERTICAL TOOLS RAIL + UNOBSTRUCTED 3D STAGE + TISSUE LAYERS & SEARCH BAR */}
-        <section className="order-1 sm:order-2 w-full shrink-0 sm:shrink sm:flex-1 min-w-0 h-[calc(100vh-6.25rem)] min-h-[540px] sm:h-full sm:min-h-0 flex flex-col overflow-hidden">
-          <div className="flex-1 min-h-0 flex overflow-hidden">
-            {/* VERTICAL DISSECTION CONTROLS RAIL */}
+        <section className="order-1 lg:order-2 w-full shrink-0 lg:shrink lg:flex-1 min-w-0 h-[52dvh] min-h-[340px] max-h-[500px] lg:h-full lg:min-h-0 lg:max-h-none flex flex-col overflow-hidden">
+          <div className="relative flex-1 min-h-0 flex overflow-hidden">
+            {/* VERTICAL DISSECTION CONTROLS RAIL (floating overlay on <640px so 3D canvas stays 100% full-width) */}
             <div
               role="toolbar"
               aria-label="Dissection controls"
               aria-orientation="vertical"
               data-testid="dissection-controls-rail"
-              className={`shrink-0 border-r flex flex-col min-h-0 ${
-                dockCollapsed ? 'w-10' : 'w-[134px]'
+              className={`shrink-0 flex flex-col min-h-0 ${
+                dockCollapsed
+                  ? 'absolute top-2.5 left-2.5 z-20 rounded-lg border shadow-md sm:static sm:rounded-none sm:shadow-none sm:border-0 sm:border-r sm:w-10'
+                  : 'absolute inset-y-0 left-0 z-20 w-[148px] border-r shadow-2xl sm:static sm:w-[134px] sm:shadow-none'
               } ${
                 isDarkStage
                   ? 'bg-slate-950 border-slate-800 text-slate-100'
@@ -2782,7 +1552,7 @@ export function DissectionLabView({
               }`}
             >
               {dockCollapsed ? (
-                <div className="flex flex-col items-center py-2.5 gap-2">
+                <div className="flex flex-col items-center p-1 sm:py-2.5 sm:px-0 gap-2">
                   {!leftOpen && (
                     <button
                       type="button"
@@ -2962,70 +1732,6 @@ export function DissectionLabView({
                       </div>
                     )}
 
-                    {/* Active Fracture Radiographic Views in Tools Rail */}
-                    {activeFracture && (
-                      <div
-                        className={`pb-2.5 border-b space-y-1.5 ${
-                          isDarkStage ? 'border-slate-800' : 'border-slate-200'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-1">
-                          <span
-                            className={`text-[10px] font-semibold uppercase tracking-wider flex items-center gap-1 ${
-                              isDarkStage ? 'text-amber-400' : 'text-amber-700'
-                            }`}
-                          >
-                            <Camera className="w-3 h-3" />
-                            X-Ray
-                          </span>
-                          <button
-                            type="button"
-                            onClick={handleClearFracture}
-                            className={`text-[10px] hover:underline ${
-                              isDarkStage
-                                ? 'text-slate-400 hover:text-slate-200'
-                                : 'text-slate-500 hover:text-slate-900'
-                            }`}
-                          >
-                            Intact
-                          </button>
-                        </div>
-                        <div className="grid grid-cols-3 gap-1">
-                          {(['ap', 'lateral', 'oblique'] as RadiographicViewKey[]).map((vk) => (
-                            <button
-                              key={vk}
-                              type="button"
-                              onClick={() => handleSelectRadiographicView(vk)}
-                              className={`px-1 py-1 rounded border text-[10px] font-medium transition-colors ${
-                                activeViewKey === vk
-                                  ? 'bg-amber-600 text-white border-amber-600'
-                                  : isDarkStage
-                                    ? 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800'
-                                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
-                              }`}
-                            >
-                              {vk === 'ap' ? 'AP' : vk === 'lateral' ? 'Lat' : 'Obl'}
-                            </button>
-                          ))}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setCompareGhost((v) => !v)}
-                          aria-pressed={compareGhost}
-                          className={`w-full px-2 py-1 rounded border text-[10px] font-medium flex items-center justify-between ${
-                            compareGhost
-                              ? 'bg-sky-600 border-sky-500 text-white'
-                              : isDarkStage
-                                ? 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
-                                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
-                          }`}
-                        >
-                          <span>Ghost</span>
-                          <span className="font-mono">{compareGhost ? 'ON' : 'OFF'}</span>
-                        </button>
-                      </div>
-                    )}
-
                     {/* Live OpenSim Joint ROM Slider */}
                     {hasKinematics && (
                       <div
@@ -3069,14 +1775,17 @@ export function DissectionLabView({
                         Cursor
                       </span>
                       <div
-                        className={`grid grid-cols-2 rounded-md border overflow-hidden ${
-                          isDarkStage ? 'border-slate-700' : 'border-slate-200'
+                        className={`grid grid-cols-3 rounded-md border overflow-hidden divide-x ${
+                          isDarkStage
+                            ? 'border-slate-700 divide-slate-700/80'
+                            : 'border-slate-200 divide-slate-200'
                         }`}
                       >
                         <button
                           type="button"
+                          data-testid="cursor-mode-inspect"
                           onClick={() => setCursorMode('inspect')}
-                          className={`px-1.5 py-1.5 text-[11px] font-medium text-center ${
+                          className={`px-0.5 py-1.5 text-[9.5px] leading-none font-medium flex flex-col items-center justify-center gap-1 ${
                             cursorMode === 'inspect'
                               ? 'bg-sky-600 text-white'
                               : isDarkStage
@@ -3084,12 +1793,30 @@ export function DissectionLabView({
                                 : 'bg-white text-slate-700 hover:bg-slate-100'
                           }`}
                         >
-                          Inspect
+                          <Focus className="w-3 h-3 shrink-0" />
+                          <span>Inspect</span>
                         </button>
                         <button
                           type="button"
+                          data-testid="cursor-mode-pan"
+                          onClick={() => setCursorMode('pan')}
+                          title="Drag freely to move 3D model anywhere in space (or right-drag / WASD)"
+                          className={`px-0.5 py-1.5 text-[9.5px] leading-none font-medium flex flex-col items-center justify-center gap-1 ${
+                            cursorMode === 'pan'
+                              ? 'bg-emerald-600 text-white'
+                              : isDarkStage
+                                ? 'bg-slate-900 text-slate-300 hover:bg-slate-800'
+                                : 'bg-white text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          <Move className="w-3 h-3 shrink-0" />
+                          <span>Move</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="cursor-mode-peel"
                           onClick={() => setCursorMode('peel')}
-                          className={`px-1.5 py-1.5 text-[11px] font-medium flex items-center justify-center gap-1 ${
+                          className={`px-0.5 py-1.5 text-[9.5px] leading-none font-medium flex flex-col items-center justify-center gap-1 ${
                             cursorMode === 'peel'
                               ? 'bg-amber-600 text-white'
                               : isDarkStage
@@ -3098,7 +1825,7 @@ export function DissectionLabView({
                           }`}
                         >
                           <Scissors className="w-3 h-3 shrink-0" />
-                          Peel
+                          <span>Peel</span>
                         </button>
                       </div>
                     </div>
@@ -3119,7 +1846,7 @@ export function DissectionLabView({
                             : 'border-slate-200 divide-slate-200'
                         }`}
                       >
-                        {(['normal', 'xray', 'ghost'] as DissectionDisplayMode[]).map((mode) => (
+                        {(['normal', 'xray'] as DissectionDisplayMode[]).map((mode) => (
                           <button
                             key={mode}
                             type="button"
@@ -3315,6 +2042,7 @@ export function DissectionLabView({
                 peeledIds={effectivePeeledIds}
                 ghostedIds={effectiveGhostedIds}
                 retracted={effectiveRetracted}
+                vesselRetractions={vesselRetractions}
                 highlightedIds={effectiveHighlightedIds}
                 dangerNeurovascularIds={effectiveDangerNvIds}
                 selectedId={selectedId}
@@ -3324,24 +2052,6 @@ export function DissectionLabView({
                 approachActive={Boolean(activePlan && activeStage)}
                 approachStageIndex={stageIndex}
                 incisionSpec={showIncisionLine && activeStage ? activeIncisionSpec : null}
-                activeFracture={activeFracture}
-                reductionProgress={reductionProgress}
-                fragmentOverrides={fragmentOverrides}
-                selectedFragmentId={selectedFragmentId}
-                showFractureLines={showFractureLines}
-                compareGhost={compareGhost}
-                tintFragments={tintFragments}
-                ghostSoftTissueForFracture={ghostSoftTissueForFracture}
-                placedImplants={effectivePlacedImplants}
-                selectedImplantId={fixationMode === 'im_nail' ? 'im-studio-tibial-nail' : selectedImplantId}
-                selectedHoleId={fixationMode === 'plate' ? selectedHoleId : null}
-                activeHoleInstrument={fixationMode === 'plate' ? activeHoleInstrument : null}
-                imNailingOverlay={imNailingOverlay}
-                translucentCanalBone={fixationMode === 'im_nail' && imSession.translucentCanalBone}
-                activeInstruments={fixationMode === 'plate' ? activeInstruments : []}
-                showTrajectoryRays={showTrajectoryRays}
-                fluoroscopyMode={fluoroscopyMode}
-                safetySummary={safetySummary}
                 displayMode={displayMode}
                 stageTheme={stageTheme}
                 cursorMode={cursorMode}
@@ -3349,20 +2059,6 @@ export function DissectionLabView({
                 cameraRequest={cameraRequest}
                 customOverlayUrl={customOverlayUrl}
                 onSelectStructure={setSelectedId}
-                onSelectFragment={(fragId) => {
-                  setSelectedFragmentId(fragId);
-                  if (fragId) {
-                    setRightOpen(true);
-                    setRightWorkbenchTab('fractures');
-                  }
-                }}
-                onSelectImplant={(instId) => {
-                  setSelectedImplantId(instId);
-                  if (instId) {
-                    setRightOpen(true);
-                    setRightWorkbenchTab('implants');
-                  }
-                }}
                 onHoverStructure={setHoveredId}
                 onPeelStructure={handlePeelStructure}
                 onDoubleClickStructure={handleDoubleClickStructure}
@@ -3371,38 +2067,14 @@ export function DissectionLabView({
                 canvasRef={canvasRef}
               />
 
-              {/* Subtle C-Arm Radiograph Framing Overlay (pure SVG/CSS, zero backdrop-blur) */}
-              {fluoroscopyMode && (
-                <div
-                  data-testid="carm-fluoroscopy-hud"
-                  className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-between p-3"
-                >
-                  <div className="flex items-start justify-between">
-                    <div className="bg-slate-950/90 border border-slate-700 rounded px-2 py-1 text-[11px] font-mono tabular-nums text-slate-200 leading-tight">
-                      <div className="font-semibold text-sky-400">C-ARM FLUORO</div>
-                      <div className="text-[10px] text-slate-400 uppercase">
-                        {activeCameraPreset ?? 'AP'} · 62 kVp · 1.8 mAs
-                      </div>
-                    </div>
-                    <div className="bg-slate-950/90 border border-slate-700 rounded px-2 py-1 text-[10px] font-mono tabular-nums text-slate-300">
-                      R · DISTAL TIBIA
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* Reopen Right Workbench Button (Only when Right Panel Collapsed) */}
+              {/* Reopen Right Biomechanics Button (Only when Right Panel Collapsed) */}
               {!rightOpen && (
                 <button
                   type="button"
                   onClick={() => setRightOpen(true)}
                   className="absolute top-3 right-3 z-20 px-2.5 py-1.5 rounded-md bg-white border border-slate-200 shadow-sm text-xs font-medium text-slate-800 hover:bg-slate-50 flex items-center gap-1"
                 >
-                  {rightWorkbenchTab === 'fractures'
-                    ? 'Fracture Lab'
-                    : rightWorkbenchTab === 'implants'
-                      ? 'Implants & OR'
-                      : 'Biomechanics'}
+                  Biomechanics
                   <ChevronLeft className="w-3.5 h-3.5" />
                 </button>
               )}
@@ -3534,6 +2206,24 @@ export function DissectionLabView({
                             {selectedNvMesh ? 'Hide' : 'Peel'}
                           </button>
                         )}
+                        {selectedNvMesh && (
+                          <button
+                            type="button"
+                            data-testid="toggle-vessel-loop-btn"
+                            onClick={() => handleToggleVesselRetraction(selectedId)}
+                            className={`px-2 py-0.5 rounded text-[11px] font-medium border transition-colors ${
+                              vesselRetractions.some((v) => v.id === selectedId)
+                                ? 'bg-amber-600 border-amber-500 text-white hover:bg-amber-700'
+                                : isDarkStage
+                                  ? 'bg-slate-800 border-amber-600/60 text-amber-300 hover:bg-amber-950'
+                                  : 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
+                            }`}
+                          >
+                            {vesselRetractions.some((v) => v.id === selectedId)
+                              ? 'Release Loop'
+                              : 'Vessel Loop'}
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() =>
@@ -3553,23 +2243,9 @@ export function DissectionLabView({
                 </>
               )}
 
-              {/* Collapsible Bottom 7-Step Surgical Procedure Dock (Phase 5 & 6) */}
-              {activeProcedure && (
-                <ProcedureStepDock
-                  procedure={activeProcedure}
-                  stepIndex={procedureStepIndex}
-                  isPlaying={procedurePlaying}
-                  fluoroscopyMode={fluoroscopyMode}
-                  onSelectStep={handleSelectProcedureStep}
-                  onTogglePlay={() => setProcedurePlaying((p) => !p)}
-                  onReplayStep={handleReplayProcedureStep}
-                  onExit={handleExitProcedure}
-                />
-              )}
-
-              {/* Subtle Bottom-Right Active Approach Danger Zone Badge (hidden when ProcedureStepDock is active) */}
-              {activeDangerPathways.length > 0 && !activeProcedure && (
-                <div className="absolute bottom-3 right-3 z-10 flex flex-col items-end gap-2 max-w-[288px]">
+              {/* Subtle Bottom-Right Active Approach Danger Zone Badge */}
+              {activeDangerPathways.length > 0 && (
+                <div className="absolute bottom-2 left-2 right-2 sm:left-auto sm:bottom-3 sm:right-3 z-10 flex flex-col items-end gap-2 sm:max-w-[288px]">
                   <div
                     data-testid="danger-zone-badge"
                     className={`w-full px-2.5 py-1.5 rounded-md border shadow-sm text-[11px] flex items-start gap-2 ${
@@ -3622,13 +2298,13 @@ export function DissectionLabView({
             role="region"
             aria-label="Tissue layers and search"
             data-testid="tissue-layers-bar"
-            className={`relative shrink-0 border-t px-3 py-2 flex flex-wrap items-center justify-between gap-2 ${
+            className={`relative shrink-0 border-t px-2.5 sm:px-3 py-2 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2 ${
               isDarkStage
                 ? 'bg-slate-950 border-slate-800 text-slate-200'
                 : 'bg-white border-slate-200 text-slate-800'
             }`}
           >
-            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <div className="flex flex-nowrap sm:flex-wrap items-center gap-1.5 min-w-0 w-full sm:w-auto overflow-x-auto sm:overflow-visible [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               <span
                 className={`text-[11px] font-semibold uppercase tracking-wider flex items-center gap-1 mr-0.5 shrink-0 ${
                   isDarkStage ? 'text-slate-400' : 'text-slate-500'
@@ -3747,32 +2423,12 @@ export function DissectionLabView({
                 data-testid="bottom-search-results"
                 className="absolute bottom-full left-3 xl:left-auto xl:right-3 mb-1.5 w-80 max-w-[calc(100%-1.5rem)] max-h-72 overflow-y-auto rounded-md border border-slate-200 bg-white shadow-lg divide-y divide-slate-100 z-30"
               >
-                {meshSearchResults.length === 0 &&
-                operativeSearchResults.length === 0 &&
-                fractureSearchResults.length === 0 ? (
+                {meshSearchResults.length === 0 && operativeSearchResults.length === 0 ? (
                   <p className="px-3 py-2 text-xs text-slate-500">
-                    No matching structures, fractures, or approaches.
+                    No matching structures or surgical approaches.
                   </p>
                 ) : (
                   <>
-                    {fractureSearchResults.map((fx) => (
-                      <button
-                        key={fx.id}
-                        type="button"
-                        onClick={() => {
-                          handleSelectFracture(fx.id);
-                          setSearchQuery('');
-                        }}
-                        className="w-full text-left px-3 py-2 hover:bg-amber-50 transition-colors"
-                      >
-                        <div className="text-xs font-semibold text-slate-900 truncate">
-                          {fx.name}
-                        </div>
-                        <div className="text-[11px] text-amber-800 truncate">
-                          3D Fracture · {fx.aoCode} · {fx.classification}
-                        </div>
-                      </button>
-                    ))}
                     {meshSearchResults.map((s) => (
                       <button
                         key={s.id}
@@ -3863,7 +2519,9 @@ export function DissectionLabView({
         </div>
         <aside
           data-testid="right-inspector-panel"
-          className="w-full lg:w-[var(--right-panel-w,344px)] shrink-0 bg-white border-t lg:border-t-0 flex flex-col min-h-0 lg:h-full overflow-hidden"
+          className={`${
+            mobilePane === 'workbench' ? 'flex' : 'hidden'
+          } lg:flex w-full lg:w-[var(--right-panel-w,344px)] shrink-0 bg-white border-t lg:border-t-0 flex-col min-h-0 lg:h-full overflow-hidden`}
         >
           <div className="px-4 py-2.5 border-b border-slate-200 space-y-2">
             <div className="flex items-start justify-between gap-2">
@@ -3876,241 +2534,16 @@ export function DissectionLabView({
               <button
                 type="button"
                 onClick={() => setRightOpen(false)}
-                aria-label="Collapse right workbench panel"
-                className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 hover:bg-slate-100 shrink-0"
+                aria-label="Collapse biomechanics panel"
+                className="hidden lg:inline-flex p-1.5 rounded-md text-slate-500 hover:text-slate-900 hover:bg-slate-100 shrink-0"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
             </div>
-
-            {/* Clean 3-Tab Segmented Workbench Switcher: Biomechanics | Fractures | Implants & OR */}
-            <div
-              role="tablist"
-              aria-label="Right workbench mode"
-              className="grid grid-cols-3 rounded-md border border-slate-200 bg-slate-100 p-0.5 text-[11px]"
-            >
-              <button
-                type="button"
-                role="tab"
-                data-testid="tab-biomechanics"
-                aria-selected={rightWorkbenchTab === 'biomechanics'}
-                onClick={() => setRightWorkbenchTab('biomechanics')}
-                className={`px-1.5 py-1 rounded font-medium transition-colors whitespace-nowrap ${
-                  rightWorkbenchTab === 'biomechanics'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Biomechanics
-              </button>
-              <button
-                type="button"
-                role="tab"
-                data-testid="tab-fracture-lab"
-                aria-selected={rightWorkbenchTab === 'fractures'}
-                onClick={() => setRightWorkbenchTab('fractures')}
-                className={`px-1.5 py-1 rounded font-medium transition-colors flex items-center justify-center gap-1 whitespace-nowrap ${
-                  rightWorkbenchTab === 'fractures'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Zap className="w-3 h-3 text-amber-600 shrink-0" aria-hidden="true" />
-                <span>Fractures</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                data-testid="tab-implants-or"
-                aria-selected={rightWorkbenchTab === 'implants'}
-                onClick={() => setRightWorkbenchTab('implants')}
-                className={`px-1.5 py-1 rounded font-medium transition-colors flex items-center justify-center gap-1 whitespace-nowrap ${
-                  rightWorkbenchTab === 'implants'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Wrench className="w-3 h-3 text-sky-700 shrink-0" aria-hidden="true" />
-                <span>Implants &amp; OR</span>
-              </button>
-            </div>
           </div>
 
-          {/* Scrollable Workbench Content (Biomechanics | Fractures | Implants & OR) */}
+          {/* Scrollable Biomechanics Content */}
           <div className="flex-1 overflow-y-auto p-4 space-y-4">
-            {rightWorkbenchTab === 'implants' ? (
-              <div className="space-y-4">
-                {/* Strict Workflow Separation: Plate Fixation vs Dedicated 6-Stage Intramedullary Nailing */}
-                <div
-                  role="tablist"
-                  aria-label="Fixation modality"
-                  className="grid grid-cols-2 rounded-md border border-slate-200 bg-slate-100 p-0.5 text-[11px]"
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    data-testid="fixation-mode-plate"
-                    aria-selected={fixationMode === 'plate'}
-                    onClick={() => handleSelectFixationMode('plate')}
-                    className={`px-2 py-1 rounded font-medium transition-colors whitespace-nowrap ${
-                      fixationMode === 'plate'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Plate Fixation
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    data-testid="fixation-mode-im-nail"
-                    aria-selected={fixationMode === 'im_nail'}
-                    onClick={() => handleSelectFixationMode('im_nail')}
-                    className={`px-2 py-1 rounded font-medium transition-colors whitespace-nowrap ${
-                      fixationMode === 'im_nail'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    IM Nailing
-                  </button>
-                </div>
-
-                {fixationMode === 'im_nail' ? (
-                  <ImNailingStudioPanel
-                    session={imSession}
-                    metrics={tibialCanalMetrics}
-                    entryEval={imEntryEval}
-                    reamingEval={imReamingEval}
-                    safetySummary={safetySummary}
-                    activeFractureName={activeFracture?.shortName ?? null}
-                    reductionProgress={reductionProgress}
-                    reductionLocked={reductionLocked}
-                    showTrajectoryRays={showTrajectoryRays}
-                    fluoroscopyMode={fluoroscopyMode}
-                    activeCameraPreset={activeCameraPreset}
-                    animatingKind={imAnimatingKind}
-                    savedCases={savedImCases}
-                    onSelectStage={handleSelectImStage}
-                    onUpdateSession={(updater) => setImSession(updater)}
-                    onToggleBoltEnabled={handleToggleImBolt}
-                    onChangeBoltLength={handleChangeImBoltLength}
-                    onChangeBoltAngle={handleChangeImBoltAngle}
-                    onRunAnimation={handleRunImAnimation}
-                    onToggleTrajectoryRays={() => setShowTrajectoryRays((v) => !v)}
-                    onToggleFluoroscopy={() => setFluoroscopyMode((v) => !v)}
-                    onSelectCameraPreset={handleSelectImCameraPreset}
-                    onResetSession={() => {
-                      setImAnimatingKind(null);
-                      setImSession(createDefaultImNailingSession());
-                      setFluoroscopyMode(false);
-                    }}
-                    onSaveCase={handleSaveImCase}
-                    onLoadCase={handleLoadImCase}
-                    onDeleteCase={handleDeleteImCase}
-                  />
-                ) : (
-                  <ImplantWorkbenchPanel
-                    activeRegionId={activeRegionId}
-                    activePackKey={activePackKey}
-                    activeProcedure={activeProcedure}
-                    procedureStepIndex={procedureStepIndex}
-                    placedImplants={placedImplants}
-                    selectedImplantId={selectedImplantId}
-                    selectedHoleId={selectedHoleId}
-                    showTrajectoryRays={showTrajectoryRays}
-                    fluoroscopyMode={fluoroscopyMode}
-                    activeCameraPreset={activeCameraPreset}
-                    safetySummary={safetySummary}
-                    savedConstructs={savedConstructs}
-                    reductionLocked={reductionLocked}
-                    activeHoleInstrument={activeHoleInstrument}
-                    holeToolRunning={holeToolRunning}
-                    measuredHoleDepth={measuredHoleDepth}
-                    onStartProcedure={handleStartProcedure}
-                    onExitProcedure={handleExitProcedure}
-                    onAddImplant={handleAddImplant}
-                    onRemoveImplant={handleRemoveImplant}
-                    onSelectImplant={(instId) => {
-                      setSelectedImplantId(instId);
-                      setActiveHoleInstrument(null);
-                      setHoleToolRunning(false);
-                    }}
-                    onToggleImplantVisible={handleToggleImplantVisible}
-                    onChangeVariant={handleChangeImplantVariant}
-                    onChangeFinish={handleChangeImplantFinish}
-                    onSnapImplantToBone={handleSnapImplantToBone}
-                    onChangeImplantDelta={handleChangeImplantDelta}
-                    onSelectHole={(instId, holeId) => {
-                      setSelectedImplantId(instId);
-                      setSelectedHoleId(holeId);
-                      setActiveHoleInstrument(null);
-                      setHoleToolRunning(false);
-                    }}
-                    onToggleScrewEnabled={handleToggleScrewEnabled}
-                    onChangeScrewKind={handleChangeScrewKind}
-                    onChangeScrewLength={handleChangeScrewLength}
-                    onChangeScrewAngle={handleChangeScrewAngle}
-                    onSelectHoleTool={handleSelectHoleTool}
-                    onChangeHoleToolProgress={handleChangeHoleToolProgress}
-                    onRunHoleToolAnimation={handleRunHoleToolAnimation}
-                    onToggleTrajectoryRays={() => setShowTrajectoryRays((v) => !v)}
-                    onToggleFluoroscopy={() => setFluoroscopyMode((v) => !v)}
-                    onSelectCameraPreset={handleSelectProcedureCamera}
-                    onSaveConstruct={handleSaveImplantConstruct}
-                    onLoadConstruct={handleLoadImplantConstruct}
-                    onDeleteConstruct={handleDeleteImplantConstruct}
-                    onClearAllImplants={handleClearAllImplants}
-                    onImportCustomGlb={() => setDesktopModalOpen(true)}
-                    customGlbName={customOverlayName}
-                  />
-                )}
-              </div>
-            ) : rightWorkbenchTab === 'fractures' ? (
-              <FractureWorkbenchPanel
-                regionName={activeRegion.name}
-                regionFractures={regionFractures}
-                activeFracture={activeFracture}
-                reductionProgress={reductionProgress}
-                fragmentOverrides={fragmentOverrides}
-                selectedFragmentId={selectedFragmentId}
-                showFractureLines={showFractureLines}
-                compareGhost={compareGhost}
-                tintFragments={tintFragments}
-                ghostSoftTissue={ghostSoftTissueForFracture}
-                activeViewKey={activeViewKey}
-                reductionLocked={reductionLocked}
-                activeDemoId={activeDemoId}
-                demoPlaying={demoPlaying}
-                demoPhaseLabel={demoPhaseLabel}
-                demoPhaseDetail={demoPhaseDetail}
-                savedCases={savedFractureCases}
-                onSelectFracture={handleSelectFracture}
-                onClearFracture={handleClearFracture}
-                onChangeReduction={handleChangeReduction}
-                onToggleReductionLock={handleToggleReductionLock}
-                onStartReductionDemo={handleStartReductionDemo}
-                onToggleDemoPlay={handleToggleDemoPlay}
-                onStopReductionDemo={handleStopReductionDemo}
-                onSelectFragment={setSelectedFragmentId}
-                onChangeFragmentOverride={handleChangeFragmentOverride}
-                onResetFragment={handleResetFragment}
-                onResetAllOverrides={handleResetAllFragmentOverrides}
-                onToggleFractureLines={() => setShowFractureLines((v) => !v)}
-                onToggleCompareGhost={() => setCompareGhost((v) => !v)}
-                onToggleTintFragments={() => setTintFragments((v) => !v)}
-                onToggleGhostSoftTissue={() => setGhostSoftTissueForFracture((v) => !v)}
-                onSelectRadiographicView={handleSelectRadiographicView}
-                onOpenRecommendedApproach={(appId) => {
-                  setGhostSoftTissueForFracture(false);
-                  handleSelectApproach(appId, 0);
-                }}
-                onSaveCase={handleSaveFractureCase}
-                onLoadCase={handleLoadFractureCase}
-                onDeleteCase={handleDeleteFractureCase}
-              />
-            ) : (
-            <>
             {hasKinematics && (
               <div className="p-3 rounded-lg border border-sky-200 bg-sky-50/70 space-y-2">
                 <div className="flex items-center justify-between">
@@ -4165,6 +2598,65 @@ export function DissectionLabView({
                   </div>
                   <span>{angleRange[1]}°</span>
                 </div>
+              </div>
+            )}
+
+            {/* Dynamic Neurovascular Mobility Readout & Active Surgical Vessel Loops */}
+            {dynamicNvMobilityNote && (visibleTissues.nerve || visibleTissues.vessel) && (
+              <div
+                data-testid="nv-mobility-telemetry"
+                className="p-2.5 rounded-lg border border-slate-200 bg-slate-50 space-y-1.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-slate-900">
+                    {dynamicNvMobilityNote.headline}
+                  </span>
+                  <span
+                    className={`text-[10px] font-mono font-semibold uppercase shrink-0 ${
+                      dynamicNvMobilityNote.status === 'tensioned'
+                        ? 'text-amber-700'
+                        : dynamicNvMobilityNote.status === 'relaxed'
+                          ? 'text-emerald-700'
+                          : 'text-sky-700'
+                    }`}
+                  >
+                    {dynamicNvMobilityNote.status}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-600 leading-relaxed">
+                  {dynamicNvMobilityNote.detail}
+                </p>
+                {vesselRetractions.length > 0 && (
+                  <div className="pt-1.5 border-t border-slate-200 space-y-1">
+                    <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                      <span>Active Vessel Loops ({vesselRetractions.length})</span>
+                      <button
+                        type="button"
+                        onClick={() => setVesselRetractions([])}
+                        className="text-sky-700 hover:underline normal-case font-medium"
+                      >
+                        Release All
+                      </button>
+                    </div>
+                    {vesselRetractions.map((vr) => (
+                      <div
+                        key={vr.id}
+                        className="flex items-center justify-between gap-2 text-[11px] text-slate-800"
+                      >
+                        <span className="truncate">
+                          {vr.name} ({vr.excursionMm} mm)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleVesselRetraction(vr.id)}
+                          className="text-[10px] font-medium text-amber-700 hover:underline shrink-0"
+                        >
+                          Release
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 
@@ -4343,8 +2835,6 @@ export function DissectionLabView({
                 {activeRegion.biomechanics.forcesAndLoad}
               </p>
             </div>
-            </>
-            )}
           </div>
 
           {/* Quiet Attribution Footer */}

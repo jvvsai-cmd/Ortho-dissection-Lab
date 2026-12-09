@@ -33,6 +33,21 @@ export default defineConfig(() => {
         '@': path.resolve(__dirname, '.'),
       },
     },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id: string) {
+            if (id.includes('node_modules/three')) return 'three-vendor';
+            if (id.includes('/bodybook/implantCatalog')) return 'implant-catalog';
+            if (id.includes('/bodybook/fractureCatalog')) return 'fracture-catalog';
+            if (id.includes('/dissection/approaches') || id.includes('/components/OperativeBookView')) {
+              return 'operative-textbook';
+            }
+            return undefined;
+          },
+        },
+      },
+    },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.

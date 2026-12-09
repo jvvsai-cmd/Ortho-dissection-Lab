@@ -22,7 +22,7 @@ import {
 import type {
   ImplantFinish,
   PlacedImplantInstance,
-  PlacedScrewState,
+  PlacedScrewInstance,
 } from './implantCatalog';
 import {
   computeMedullaryCanalSamples,
@@ -136,7 +136,7 @@ export interface ImNailingSessionState {
   /** Translucent tibial cortex toggle in 3D Theatre mode so canal/wire/reamer/nail are clearly visible */
   translucentCanalBone: boolean;
   /** Independent proximal & distal interlocking bolt configurations */
-  bolts: PlacedScrewState[];
+  bolts: PlacedScrewInstance[];
 }
 
 export interface TibialCanalAnatomyMetrics {
@@ -526,6 +526,7 @@ export function buildImNailingImplantInstance(
     variantId: session.nailVariantId,
     finish: session.nailFinish,
     visible: true,
+    snapMode: 'medullary_canal',
     seatingProgress,
     delta: {
       txMm: Number((session.entryMlMm * 0.35).toFixed(1)),

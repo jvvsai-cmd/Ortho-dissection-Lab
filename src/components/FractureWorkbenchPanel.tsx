@@ -40,10 +40,12 @@ interface FractureWorkbenchPanelProps {
   compareGhost: boolean;
   tintFragments: boolean;
   ghostSoftTissue: boolean;
+  hideSoftTissueToggle?: boolean;
   activeViewKey: RadiographicViewKey | null;
   reductionLocked: boolean;
   activeDemoId: ReductionManeuverId | null;
   demoPlaying: boolean;
+  demoProgress: number;
   demoPhaseLabel: string | null;
   demoPhaseDetail: string | null;
   savedCases: readonly SavedFractureCase[];
@@ -52,6 +54,7 @@ interface FractureWorkbenchPanelProps {
   onChangeReduction: (progress: number) => void;
   onToggleReductionLock: () => void;
   onStartReductionDemo: (maneuverId: ReductionManeuverId) => void;
+  onJumpReductionDemoPhase: (maneuverId: ReductionManeuverId, targetT: number) => void;
   onToggleDemoPlay: () => void;
   onStopReductionDemo: () => void;
   onSelectFragment: (fragmentId: string | null) => void;
@@ -104,10 +107,12 @@ export function FractureWorkbenchPanel({
   compareGhost,
   tintFragments,
   ghostSoftTissue,
+  hideSoftTissueToggle = false,
   activeViewKey,
   reductionLocked,
   activeDemoId,
   demoPlaying,
+  demoProgress,
   demoPhaseLabel,
   demoPhaseDetail,
   savedCases,
@@ -116,6 +121,7 @@ export function FractureWorkbenchPanel({
   onChangeReduction,
   onToggleReductionLock,
   onStartReductionDemo,
+  onJumpReductionDemoPhase,
   onToggleDemoPlay,
   onStopReductionDemo,
   onSelectFragment,
@@ -218,7 +224,16 @@ export function FractureWorkbenchPanel({
     fragmentOverrides,
     activeFracture.articular,
   );
+  const preOpTelemetry = evaluateReductionTelemetry(
+    allFragments,
+    0,
+    {},
+    activeFracture.articular,
+  );
   const telemetryById = new Map(telemetry.perFragment.map((p) => [p.id, p]));
+  const activeDemoPreset = activeDemoId
+    ? REDUCTION_MANEUVER_PRESETS.find((p) => p.id === activeDemoId) ?? null
+    : null;
 
   const activeFragMeta =
     allFragments.find((f) => f.id === selectedFragmentId) ??
@@ -337,6 +352,46 @@ export function FractureWorkbenchPanel({
             </div>
           </div>
         </div>
+        {(reductionPct > 0 || compareGhost) && (
+          <div
+            data-testid="fracture-prepost-delta"
+            className="grid grid-cols-3 gap-2 pt-1.5 border-t border-slate-200/80 text-[10px] font-mono tabular-nums"
+          >
+            <div className="text-slate-600">
+              Pre: {preOpTelemetry.maxDisplacementMm.toFixed(1)}
+              <span className="text-emerald-700 font-semibold">
+                {' '}
+                (
+                {telemetry.maxDisplacementMm - preOpTelemetry.maxDisplacementMm <= 0
+                  ? `${(telemetry.maxDisplacementMm - preOpTelemetry.maxDisplacementMm).toFixed(1)}`
+                  : `+${(telemetry.maxDisplacementMm - preOpTelemetry.maxDisplacementMm).toFixed(1)}`}
+                )
+              </span>
+            </div>
+            <div className="text-slate-600">
+              Pre: {preOpTelemetry.maxAngulationDeg.toFixed(1)}°
+              <span className="text-emerald-700 font-semibold">
+                {' '}
+                (
+                {telemetry.maxAngulationDeg - preOpTelemetry.maxAngulationDeg <= 0
+                  ? `${(telemetry.maxAngulationDeg - preOpTelemetry.maxAngulationDeg).toFixed(1)}°`
+                  : `+${(telemetry.maxAngulationDeg - preOpTelemetry.maxAngulationDeg).toFixed(1)}°`}
+                )
+              </span>
+            </div>
+            <div className="text-slate-600">
+              Pre: {preOpTelemetry.shorteningMm.toFixed(1)}
+              <span className="text-emerald-700 font-semibold">
+                {' '}
+                (
+                {telemetry.shorteningMm - preOpTelemetry.shorteningMm <= 0
+                  ? `${(telemetry.shorteningMm - preOpTelemetry.shorteningMm).toFixed(1)}`
+                  : `+${(telemetry.shorteningMm - preOpTelemetry.shorteningMm).toFixed(1)}`}
+                )
+              </span>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Master Fracture Reduction Slider, Lock & Predefined Demonstrations */}
@@ -470,7 +525,7 @@ export function FractureWorkbenchPanel({
               </button>
             )}
           </div>
-          <div className="grid grid-cols-2 gap-1.5">
+          <div className="grid grid-cols-3 gap-1">
             {REDUCTION_MANEUVER_PRESETS.map((preset) => {
               const isSelected = activeDemoId === preset.id;
               return (
@@ -479,8 +534,9 @@ export function FractureWorkbenchPanel({
                   type="button"
                   data-testid={`demo-${preset.id}`}
                   disabled={reductionLocked}
+                  title={preset.name}
                   onClick={() => onStartReductionDemo(preset.id)}
-                  className={`px-2 py-1 rounded border text-[11px] font-medium transition-colors whitespace-nowrap truncate disabled:opacity-45 disabled:cursor-not-allowed ${
+                  className={`px-1.5 py-1 rounded border text-[10px] font-medium transition-colors whitespace-nowrap truncate disabled:opacity-45 disabled:cursor-not-allowed ${
                     isSelected
                       ? 'bg-sky-700 text-white border-sky-700'
                       : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
@@ -491,21 +547,54 @@ export function FractureWorkbenchPanel({
               );
             })}
           </div>
-          {activeDemoId && demoPhaseLabel && (
+          {activeDemoId && activeDemoPreset && demoPhaseLabel && (
             <div
               data-testid="reduction-demo-phase"
-              className="text-[11px] bg-white border border-sky-200 rounded px-2 py-1.5 space-y-0.5"
+              className="text-[11px] bg-white border border-sky-200 rounded px-2 py-1.5 space-y-1.5"
             >
-              <div className="font-semibold text-sky-900">{demoPhaseLabel}</div>
-              {demoPhaseDetail && (
-                <div className="text-[10px] text-slate-600 leading-snug">{demoPhaseDetail}</div>
-              )}
+              <div className="grid grid-cols-3 gap-1">
+                {activeDemoPreset.phases.map((ph, idx) => {
+                  const targetT = ph.endT;
+                  const isCurrent =
+                    demoProgress >= ph.startT &&
+                    (demoProgress <= ph.endT || idx === activeDemoPreset.phases.length - 1);
+                  const isDone = demoProgress > ph.endT;
+                  return (
+                    <button
+                      key={ph.label}
+                      type="button"
+                      data-testid={`demo-phase-step-${idx}`}
+                      disabled={reductionLocked}
+                      onClick={() => onJumpReductionDemoPhase(activeDemoId, targetT)}
+                      className={`px-1.5 py-0.5 rounded border text-[10px] font-medium whitespace-nowrap truncate transition-colors disabled:opacity-45 ${
+                        isCurrent
+                          ? 'border-sky-600 bg-sky-600 text-white'
+                          : isDone
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                            : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      Phase {idx + 1}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="space-y-0.5">
+                <div className="font-semibold text-sky-900">{demoPhaseLabel}</div>
+                {demoPhaseDetail && (
+                  <div className="text-[10px] text-slate-600 leading-snug">{demoPhaseDetail}</div>
+                )}
+              </div>
             </div>
           )}
         </div>
 
         {/* Visual Overlay Toggles */}
-        <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-sky-200/70">
+        <div
+          className={`grid gap-1.5 pt-1 border-t border-sky-200/70 ${
+            hideSoftTissueToggle ? 'grid-cols-3' : 'grid-cols-2'
+          }`}
+        >
           <button
             type="button"
             data-testid="btn-compare-ghost"
@@ -518,7 +607,7 @@ export function FractureWorkbenchPanel({
             }`}
           >
             <Layers className="w-3 h-3 shrink-0" />
-            Compare Ghost
+            {hideSoftTissueToggle ? 'Ghost' : 'Compare Ghost'}
           </button>
           <button
             type="button"
@@ -531,8 +620,8 @@ export function FractureWorkbenchPanel({
                 : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
             }`}
           >
-            {showFractureLines ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
-            Fracture Lines
+            {showFractureLines ? <Eye className="w-3 h-3 shrink-0" /> : <EyeOff className="w-3 h-3 shrink-0" />}
+            {hideSoftTissueToggle ? 'Lines' : 'Fracture Lines'}
           </button>
           <button
             type="button"
@@ -544,20 +633,22 @@ export function FractureWorkbenchPanel({
                 : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
             }`}
           >
-            Fragment Tint
+            {hideSoftTissueToggle ? 'Tint' : 'Fragment Tint'}
           </button>
-          <button
-            type="button"
-            aria-pressed={ghostSoftTissue}
-            onClick={onToggleGhostSoftTissue}
-            className={`px-2 py-1 rounded border text-[11px] font-medium transition-colors ${
-              ghostSoftTissue
-                ? 'bg-slate-800 text-white border-slate-800'
-                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-            }`}
-          >
-            Ghost Muscles
-          </button>
+          {!hideSoftTissueToggle && (
+            <button
+              type="button"
+              aria-pressed={ghostSoftTissue}
+              onClick={onToggleGhostSoftTissue}
+              className={`px-2 py-1 rounded border text-[11px] font-medium transition-colors ${
+                ghostSoftTissue
+                  ? 'bg-slate-800 text-white border-slate-800'
+                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              Ghost Muscles
+            </button>
+          )}
         </div>
       </div>
 

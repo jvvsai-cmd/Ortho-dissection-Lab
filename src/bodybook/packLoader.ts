@@ -5,6 +5,7 @@
 
 import * as THREE from 'three';
 import type { DissectionRegionId } from '../dissection/types';
+import { BODYBOOK_ASSET_MANIFEST, performanceTelemetry } from './assetManifest';
 import type {
   BodyBookPackJson,
   BodyBookPackKey,
@@ -409,17 +410,31 @@ export function createSurgicalMaterial(
   }
 }
 
-// LRU-ish cache of downloaded packs so switching regions is instantaneous
+// True LRU cache of downloaded packs (capped at 6 packs for memory stability during repeated module switching)
+const MAX_CACHED_PACKS = 6;
 const packCache = new Map<string, LoadedBodyBookPack>();
+const inFlightPackLoads = new Map<string, Promise<LoadedBodyBookPack>>();
+
+function touchPackCache(cacheTag: string, loaded: LoadedBodyBookPack): void {
+  if (packCache.has(cacheTag)) {
+    packCache.delete(cacheTag);
+  }
+  packCache.set(cacheTag, loaded);
+  while (packCache.size > MAX_CACHED_PACKS) {
+    const oldestKey = packCache.keys().next().value;
+    if (!oldestKey) break;
+    packCache.delete(oldestKey);
+  }
+}
 
 export function clearBodyBookPackCache(): void {
   packCache.clear();
+  inFlightPackLoads.clear();
 }
 
-// Large packs (>25 MB) are stored as parallel chunks so hosting/workspace snapshots never drop them
-const CHUNKED_PACK_PARTS: Partial<Record<BodyBookPackKey, number>> = {
-  body: 2,
-};
+export function getCachedPackCount(): number {
+  return packCache.size;
+}
 
 export function getRequiredPackBinaryBytes(meta: BodyBookPackJson): number {
   let maxEnd = 0;
@@ -437,11 +452,38 @@ function isHtmlFallbackResponse(res: Response): boolean {
   return ct.includes('text/html');
 }
 
-async function fetchBinaryBuffer(url: string): Promise<ArrayBuffer | null> {
+async function fetchBinaryBuffer(
+  url: string,
+  onBytes?: (loaded: number, total: number) => void,
+): Promise<ArrayBuffer | null> {
   try {
     const res = await fetch(url);
     if (!res.ok || isHtmlFallbackResponse(res)) return null;
-    return await res.arrayBuffer();
+    const total = Number(res.headers.get('content-length') || 0);
+    if (res.body && typeof res.body.getReader === 'function' && total > 0 && onBytes) {
+      const reader = res.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let received = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          chunks.push(value);
+          received += value.byteLength;
+          onBytes(received, total);
+        }
+      }
+      const merged = new Uint8Array(received);
+      let offset = 0;
+      for (const c of chunks) {
+        merged.set(c, offset);
+        offset += c.byteLength;
+      }
+      return merged.buffer;
+    }
+    const buf = await res.arrayBuffer();
+    onBytes?.(buf.byteLength, Math.max(total, buf.byteLength));
+    return buf;
   } catch {
     return null;
   }
@@ -450,16 +492,30 @@ async function fetchBinaryBuffer(url: string): Promise<ArrayBuffer | null> {
 async function fetchBundledPackBinary(
   packKey: BodyBookPackKey,
   requiredBytes: number,
+  onProgress?: (pct: number) => void,
 ): Promise<ArrayBuffer> {
-  const partCount = CHUNKED_PACK_PARTS[packKey];
+  const manifest = BODYBOOK_ASSET_MANIFEST[packKey];
+  const partCount = manifest?.chunkCount ?? 1;
 
   // 1) Parallel chunked binary (e.g. body.part0.bin + body.part1.bin)
-  if (partCount && partCount > 1) {
+  if (partCount > 1) {
     const partUrls = Array.from(
       { length: partCount },
       (_, idx) => `/bodybook10/packs/${packKey}.part${idx}.bin`,
     );
-    const parts = await Promise.all(partUrls.map((u) => fetchBinaryBuffer(u)));
+    const partLoaded = new Array<number>(partCount).fill(0);
+    const partTotals = new Array<number>(partCount).fill(Math.ceil(requiredBytes / partCount));
+    const parts = await Promise.all(
+      partUrls.map((u, idx) =>
+        fetchBinaryBuffer(u, (loaded, total) => {
+          partLoaded[idx] = loaded;
+          if (total > 0) partTotals[idx] = total;
+          const sumLoaded = partLoaded.reduce((a, b) => a + b, 0);
+          const sumTotal = Math.max(1, partTotals.reduce((a, b) => a + b, 0));
+          onProgress?.(Math.min(98, 22 + Math.round((sumLoaded / sumTotal) * 76)));
+        }),
+      ),
+    );
     if (parts.every((p): p is ArrayBuffer => p !== null)) {
       const total = parts.reduce((sum, p) => sum + p.byteLength, 0);
       if (total >= requiredBytes) {
@@ -474,8 +530,11 @@ async function fetchBundledPackBinary(
     }
   }
 
-  // 2) Standard single bundled .bin file
-  const single = await fetchBinaryBuffer(`/bodybook10/packs/${packKey}.bin`);
+  // 2) Standard single bundled .bin file with live byte-streaming progress
+  const single = await fetchBinaryBuffer(`/bodybook10/packs/${packKey}.bin`, (loaded, total) => {
+    const denom = Math.max(1, total || requiredBytes);
+    onProgress?.(Math.min(98, 22 + Math.round((loaded / denom) * 76)));
+  });
   if (single && single.byteLength >= requiredBytes) {
     return single;
   }
@@ -483,6 +542,10 @@ async function fetchBundledPackBinary(
   // 3) Resilient fallback to official BodyBook10-data GitHub raw binary if local file was stripped
   const remote = await fetchBinaryBuffer(
     `https://raw.githubusercontent.com/snorelion/BodyBook10-data/main/packs/${packKey}.bin`,
+    (loaded, total) => {
+      const denom = Math.max(1, total || requiredBytes);
+      onProgress?.(Math.min(98, 22 + Math.round((loaded / denom) * 76)));
+    },
   );
   if (remote && remote.byteLength >= requiredBytes) {
     return remote;
@@ -501,89 +564,125 @@ export async function loadBodyBookPack(
     onProgress?: (pct: number) => void;
   },
 ): Promise<LoadedBodyBookPack> {
+  const startMs = typeof performance !== 'undefined' ? performance.now() : 0;
   const cacheTag = options?.localFiles
     ? `local:${packKey}`
-    : options?.preferDesktopFolder && window.orthoDesktop?.isDesktop
+    : options?.preferDesktopFolder && typeof window !== 'undefined' && window.orthoDesktop?.isDesktop
       ? `desktop:${packKey}`
       : `builtin:${packKey}`;
 
   const cached = packCache.get(cacheTag);
   if (cached) {
+    touchPackCache(cacheTag, cached);
     options?.onProgress?.(100);
+    const elapsed = (typeof performance !== 'undefined' ? performance.now() : 0) - startMs;
+    performanceTelemetry.recordPackLoad({
+      packKey,
+      loadMs: Math.max(0.1, elapsed),
+      cacheHit: true,
+      cachedPacksCount: packCache.size,
+    });
     return cached;
   }
 
-  // 1) Browser local-folder mount (FileList / webkitdirectory)
-  if (options?.localFiles) {
-    const jsonFile = options.localFiles.get(`${packKey}.json`);
-    const binFile = options.localFiles.get(`${packKey}.bin`);
-    if (jsonFile && binFile) {
-      options.onProgress?.(25);
-      const [jsonText, bin] = await Promise.all([jsonFile.text(), binFile.arrayBuffer()]);
-      const meta = JSON.parse(jsonText) as BodyBookPackJson;
-      const requiredBytes = getRequiredPackBinaryBytes(meta);
-      if (bin.byteLength < requiredBytes) {
-        throw new Error(
-          `Local "${packKey}.bin" is incomplete (${bin.byteLength} < ${requiredBytes} bytes).`,
-        );
-      }
-      options.onProgress?.(100);
-      const loaded: LoadedBodyBookPack = {
-        packKey,
-        sourceLabel: `Local Folder (${packKey})`,
-        meta,
-        bin,
-      };
-      packCache.set(cacheTag, loaded);
-      return loaded;
-    }
+  const existingFlight = inFlightPackLoads.get(cacheTag);
+  if (existingFlight) {
+    const loaded = await existingFlight;
+    options?.onProgress?.(100);
+    return loaded;
   }
 
-  // 2) Electron desktop local disk mount
-  if (options?.preferDesktopFolder && window.orthoDesktop?.isDesktop) {
-    const [jsonBuf, binBuf] = await Promise.all([
-      window.orthoDesktop.readPackFile(`${packKey}.json`),
-      window.orthoDesktop.readPackFile(`${packKey}.bin`),
-    ]);
-    if (jsonBuf && binBuf) {
-      const jsonText = new TextDecoder().decode(jsonBuf);
-      const meta = JSON.parse(jsonText) as BodyBookPackJson;
-      const requiredBytes = getRequiredPackBinaryBytes(meta);
-      if (binBuf.byteLength >= requiredBytes) {
+  const loadPromise = (async (): Promise<LoadedBodyBookPack> => {
+    // 1) Browser local-folder mount (FileList / webkitdirectory)
+    if (options?.localFiles) {
+      const jsonFile = options.localFiles.get(`${packKey}.json`);
+      const binFile = options.localFiles.get(`${packKey}.bin`);
+      if (jsonFile && binFile) {
+        options.onProgress?.(25);
+        const [jsonText, bin] = await Promise.all([jsonFile.text(), binFile.arrayBuffer()]);
+        const meta = JSON.parse(jsonText) as BodyBookPackJson;
+        const requiredBytes = getRequiredPackBinaryBytes(meta);
+        if (bin.byteLength < requiredBytes) {
+          throw new Error(
+            `Local "${packKey}.bin" is incomplete (${bin.byteLength} < ${requiredBytes} bytes).`,
+          );
+        }
+        options.onProgress?.(100);
         const loaded: LoadedBodyBookPack = {
           packKey,
-          sourceLabel: `Desktop Local Disk (${packKey})`,
+          sourceLabel: `Local Folder (${packKey})`,
           meta,
-          bin: binBuf,
+          bin,
         };
-        packCache.set(cacheTag, loaded);
-        options?.onProgress?.(100);
+        touchPackCache(cacheTag, loaded);
         return loaded;
       }
     }
+
+    // 2) Electron desktop local disk mount
+    if (options?.preferDesktopFolder && typeof window !== 'undefined' && window.orthoDesktop?.isDesktop) {
+      const [jsonBuf, binBuf] = await Promise.all([
+        window.orthoDesktop.readPackFile(`${packKey}.json`),
+        window.orthoDesktop.readPackFile(`${packKey}.bin`),
+      ]);
+      if (jsonBuf && binBuf) {
+        const jsonText = new TextDecoder().decode(jsonBuf);
+        const meta = JSON.parse(jsonText) as BodyBookPackJson;
+        const requiredBytes = getRequiredPackBinaryBytes(meta);
+        if (binBuf.byteLength >= requiredBytes) {
+          const loaded: LoadedBodyBookPack = {
+            packKey,
+            sourceLabel: `Desktop Local Disk (${packKey})`,
+            meta,
+            bin: binBuf,
+          };
+          touchPackCache(cacheTag, loaded);
+          options?.onProgress?.(100);
+          return loaded;
+        }
+      }
+    }
+
+    // 3) Bundled public/bodybook10/packs/ via Central Asset Manifest
+    const manifestEntry = BODYBOOK_ASSET_MANIFEST[packKey];
+    const metaUrl = manifestEntry?.metaUrl ?? `/bodybook10/packs/${packKey}.json`;
+    options?.onProgress?.(12);
+    const metaRes = await fetch(metaUrl);
+    if (!metaRes.ok || isHtmlFallbackResponse(metaRes)) {
+      throw new Error(
+        `Failed to load BodyBook10 pack metadata "${packKey}" (status: ${metaRes.status}).`,
+      );
+    }
+
+    const meta = (await metaRes.json()) as BodyBookPackJson;
+    const requiredBytes = getRequiredPackBinaryBytes(meta);
+    options?.onProgress?.(22);
+    const bin = await fetchBundledPackBinary(packKey, requiredBytes, options?.onProgress);
+    options?.onProgress?.(100);
+
+    const loaded: LoadedBodyBookPack = {
+      packKey,
+      sourceLabel: `BodyBook10 Z-Anatomy (${packKey})`,
+      meta,
+      bin,
+    };
+    touchPackCache(cacheTag, loaded);
+    return loaded;
+  })();
+
+  inFlightPackLoads.set(cacheTag, loadPromise);
+  try {
+    const loaded = await loadPromise;
+    const elapsed = (typeof performance !== 'undefined' ? performance.now() : 0) - startMs;
+    performanceTelemetry.recordPackLoad({
+      packKey,
+      loadMs: Math.max(0.1, elapsed),
+      cacheHit: false,
+      cachedPacksCount: packCache.size,
+    });
+    return loaded;
+  } finally {
+    inFlightPackLoads.delete(cacheTag);
   }
-
-  // 3) Bundled public/bodybook10/packs/ (supports parallel chunked binaries + HTML fallback detection)
-  options?.onProgress?.(15);
-  const metaRes = await fetch(`/bodybook10/packs/${packKey}.json`);
-  if (!metaRes.ok || isHtmlFallbackResponse(metaRes)) {
-    throw new Error(
-      `Failed to load BodyBook10 pack metadata "${packKey}" (status: ${metaRes.status}).`,
-    );
-  }
-
-  const meta = (await metaRes.json()) as BodyBookPackJson;
-  const requiredBytes = getRequiredPackBinaryBytes(meta);
-  options?.onProgress?.(45);
-  const bin = await fetchBundledPackBinary(packKey, requiredBytes);
-  options?.onProgress?.(100);
-
-  const loaded: LoadedBodyBookPack = {
-    packKey,
-    sourceLabel: `BodyBook10 Z-Anatomy (${packKey})`,
-    meta,
-    bin,
-  };
-  packCache.set(cacheTag, loaded);
-  return loaded;
 }
+

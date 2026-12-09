@@ -200,7 +200,10 @@ export function ProcedureStepDock({
               }`}
               title={`${idx + 1}. ${s.phaseLabel}: ${s.title}`}
             >
-              {idx + 1}. {s.phaseLabel.split(' ')[0]}
+              <span className="sm:hidden">{idx + 1}</span>
+              <span className="hidden sm:inline">
+                {idx + 1}. {s.phaseLabel.split(' ')[0]}
+              </span>
             </button>
           );
         })}

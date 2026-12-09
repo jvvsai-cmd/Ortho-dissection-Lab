@@ -26,6 +26,7 @@ import type {
   ImNailingSessionState,
   ImNailingStageId,
   ImplantFinish,
+  NailSeatingTelemetry,
   ProcedureCameraPreset,
   ReamingClearanceEvaluation,
   SavedImNailingCase,
@@ -38,6 +39,7 @@ interface ImNailingStudioPanelProps {
   metrics: TibialCanalAnatomyMetrics | null;
   entryEval: EntryPointEvaluation | null;
   reamingEval: ReamingClearanceEvaluation | null;
+  seatingTelemetry: NailSeatingTelemetry | null;
   safetySummary: ConstructSafetySummary | null;
   activeFractureName: string | null;
   reductionProgress: number;
@@ -89,6 +91,7 @@ export function ImNailingStudioPanel({
   metrics,
   entryEval,
   reamingEval,
+  seatingTelemetry,
   safetySummary,
   activeFractureName,
   reductionProgress,
@@ -440,7 +443,7 @@ export function ImNailingStudioPanel({
           )}
 
           {metrics && (
-            <div className="grid grid-cols-2 gap-2 p-2.5 rounded-md border border-slate-200 bg-slate-50 text-[11px]">
+            <div className="grid grid-cols-3 gap-1.5 p-2.5 rounded-md border border-slate-200 bg-slate-50 text-[11px]">
               <div>
                 <div className="text-[10px] text-slate-500">Usable Canal</div>
                 <div className="font-mono tabular-nums font-semibold text-slate-900">
@@ -448,9 +451,22 @@ export function ImNailingStudioPanel({
                 </div>
               </div>
               <div>
-                <div className="text-[10px] text-slate-500">Measured Isthmus</div>
+                <div className="text-[10px] text-slate-500">Isthmus</div>
                 <div className="font-mono tabular-nums font-semibold text-slate-900">
                   Ø {metrics.measuredIsthmusMm.toFixed(1)} mm
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] text-slate-500">To Plafond</div>
+                <div
+                  data-testid="im-wire-plafond-readout"
+                  className={`font-mono tabular-nums font-semibold ${
+                    seatingTelemetry && seatingTelemetry.wireTipToPlafondMm <= 16
+                      ? 'text-emerald-700'
+                      : 'text-slate-900'
+                  }`}
+                >
+                  {seatingTelemetry ? `${seatingTelemetry.wireTipToPlafondMm.toFixed(0)} mm` : '—'}
                 </div>
               </div>
             </div>
@@ -720,6 +736,49 @@ export function ImNailingStudioPanel({
             />
           </div>
 
+          {seatingTelemetry && (
+            <div
+              data-testid="im-nail-seating-telemetry"
+              className={`p-2.5 rounded-md border space-y-1.5 text-[11px] ${
+                seatingTelemetry.seatingStatus === 'optimal'
+                  ? 'border-emerald-200 bg-emerald-50/70'
+                  : seatingTelemetry.seatingStatus === 'under_seated'
+                    ? 'border-amber-200 bg-amber-50/80'
+                    : 'border-red-200 bg-red-50/80'
+              }`}
+            >
+              <div
+                className={`font-semibold flex items-center gap-1.5 ${
+                  seatingTelemetry.seatingStatus === 'optimal'
+                    ? 'text-emerald-800'
+                    : seatingTelemetry.seatingStatus === 'under_seated'
+                      ? 'text-amber-800'
+                      : 'text-red-800'
+                }`}
+              >
+                {seatingTelemetry.seatingStatus === 'optimal' ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                ) : seatingTelemetry.seatingStatus === 'under_seated' ? (
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span>{seatingTelemetry.statusLabel}</span>
+              </div>
+              <p className="text-slate-700 leading-snug">{seatingTelemetry.detail}</p>
+              <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-200/70 font-mono tabular-nums text-[10px] text-slate-800">
+                <div>Tip-to-Plafond: {seatingTelemetry.nailTipToPlafondMm.toFixed(1)} mm</div>
+                <div>
+                  Prox Recess:{' '}
+                  {seatingTelemetry.proximalRecessMm >= 0
+                    ? `+${seatingTelemetry.proximalRecessMm.toFixed(1)}`
+                    : seatingTelemetry.proximalRecessMm.toFixed(1)}{' '}
+                  mm
+                </div>
+              </div>
+            </div>
+          )}
+
           {reamingEval && (
             <div className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded px-2.5 py-1.5">
               <strong className="text-slate-900">Canal Fit:</strong> {reamingEval.statusLabel} (
@@ -767,20 +826,31 @@ export function ImNailingStudioPanel({
             )}
           </div>
 
-          <button
-            type="button"
-            data-testid="im-toggle-rays-btn"
-            aria-pressed={showTrajectoryRays}
-            onClick={onToggleTrajectoryRays}
-            className={`w-full px-2.5 py-1.5 rounded-md border text-[11px] font-medium flex items-center justify-center gap-1.5 transition-colors ${
-              showTrajectoryRays
-                ? 'border-emerald-600 bg-emerald-600 text-white'
-                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            <Crosshair className="w-3.5 h-3.5 shrink-0" />
-            {showTrajectoryRays ? 'Trajectory Rays Visible' : 'Show Trajectory Rays'}
-          </button>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              data-testid="im-toggle-rays-btn"
+              aria-pressed={showTrajectoryRays}
+              onClick={onToggleTrajectoryRays}
+              className={`px-2 py-1.5 rounded-md border text-[11px] font-medium flex items-center justify-center gap-1 whitespace-nowrap transition-colors ${
+                showTrajectoryRays
+                  ? 'border-emerald-600 bg-emerald-600 text-white'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <Crosshair className="w-3.5 h-3.5 shrink-0" />
+              {showTrajectoryRays ? 'Rays On' : 'Show Rays'}
+            </button>
+            <button
+              type="button"
+              data-testid="im-perfect-circles-btn"
+              onClick={() => onSelectCameraPreset(activeCameraPreset === 'lateral' ? 'ap' : 'lateral')}
+              className="px-2 py-1.5 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-medium flex items-center justify-center gap-1 whitespace-nowrap transition-colors"
+            >
+              <Camera className="w-3 h-3 shrink-0" />
+              {activeCameraPreset === 'lateral' ? 'AP Circles' : 'Lat Circles'}
+            </button>
+          </div>
 
           {/* Proximal Bolts Group */}
           <div className="space-y-1">
@@ -1009,6 +1079,9 @@ export function ImNailingStudioPanel({
               <span className="text-slate-600">Nail Seating</span>
               <span className="font-mono tabular-nums font-medium text-slate-900">
                 {Math.round(session.nailInsertionProgress * 100)}%
+                {seatingTelemetry
+                  ? ` · ${seatingTelemetry.nailTipToPlafondMm.toFixed(1)} mm to plafond`
+                  : ''}
               </span>
             </div>
             <div className="flex items-center justify-between gap-2">

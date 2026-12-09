@@ -56,10 +56,12 @@ export interface ScrewSafetyReport {
   bicorticalPurchaseMm: number;
   /** Positive mm protruding past far cortex (0 if short/flush) */
   protrusionMm: number;
-  /** Minimum clearance from screw shaft/tip to adjacent joint surface (Talus / plafond) in mm */
+  /** Minimum clearance from screw shaft/tip to adjacent joint surface in mm */
   jointMarginMm: number | null;
-  /** True if screw penetrates joint cartilage / talar dome or drops below plafond margin */
+  /** True if screw penetrates adjacent joint cartilage / articular bone */
   jointBreach: boolean;
+  /** Name of the breached adjacent articular bone, if any */
+  breachedJointBoneName?: string | null;
   /** Nearest critical neurovascular structure name & clearance in mm */
   nearestNvName: string | null;
   nearestNvClearanceMm: number | null;
@@ -72,8 +74,52 @@ export interface ScrewSafetyReport {
   detailMessage: string;
 }
 
+export interface ImplantFitAudit {
+  instanceId: string;
+  definitionId: string;
+  shortName: string;
+  targetBoneId: string;
+  /** Mean undersurface plate-to-cortex lift-off gap in mm (0 for medullary implants) */
+  meanLiftOffMm: number;
+  /** Percentage of sampled implant spine points within 2.8 mm of native cortex */
+  cortexContactPct: number;
+  /** Angular deviation from nominal anatomical long axis in degrees */
+  axisAlignmentDeg: number;
+  /** Baumgaertner Tip-Apex Distance (mm) for proximal femoral hip fixation constructs */
+  tipApexDistanceMm: number | null;
+  orientationStatus: 'aligned' | 'warning' | 'malrotated';
+  fitStatus: 'flush' | 'elevated' | 'detached';
+  fitMessage: string;
+}
+
+export type FixationPrinciple =
+  | 'none'
+  | 'absolute_stability'
+  | 'relative_stability'
+  | 'load_sharing'
+  | 'arthroplasty';
+
+export interface ConstructBiomechanicsMetrics {
+  fixationPrinciple: FixationPrinciple;
+  principleLabel: string;
+  /** Axial span (mm) across active fixation points (working length / load transfer span) */
+  workingLengthMm: number;
+  /** Active screws divided by total available plate/nail holes */
+  screwDensityRatio: number;
+  /** Total cortical purchase count (2 per bicortical screw, 1 per unicortical/subchondral lock) */
+  effectiveCortices: number;
+  /** Overall AO construct biomechanics stability rating */
+  stabilityGrade: 'optimal' | 'adequate' | 'suboptimal';
+  /** Short clinical headline summarizing construct biomechanics */
+  headline: string;
+  /** Actionable biomechanics notes (lift-off bending moment, TAD, working length, joint clearance) */
+  recommendations: string[];
+}
+
 export interface ConstructSafetySummary {
   reports: ScrewSafetyReport[];
+  fitAudits: ImplantFitAudit[];
+  biomechanics: ConstructBiomechanicsMetrics;
   totalActiveScrews: number;
   safeCount: number;
   warningCount: number;
@@ -81,15 +127,35 @@ export interface ConstructSafetySummary {
   overallStatus: 'safe' | 'warning' | 'critical';
 }
 
+const REGION_ARTICULAR_NEIGHBORS: Record<string, readonly string[]> = {
+  Humerus: ['Scapula', 'Ulna', 'Radius'],
+  Clavicle: ['Scapula', 'Manubrium of sternum'],
+  Ulna: ['Humerus', 'Radius'],
+  Radius: ['Humerus', 'Scaphoid bone', 'Lunate bone'],
+  'Scaphoid bone': ['Radius', 'Lunate bone', 'Capitate bone'],
+  'First metacarpal bone': ['Trapezium bone'],
+  'Fifth metacarpal bone': ['Hamate bone', 'Proximal phalanx of fifth finger of hand'],
+  Femur: ['Hip bone', 'Tibia', 'Patella'],
+  'Hip bone': ['Femur'],
+  Patella: ['Femur'],
+  Tibia: ['Talus', 'Femur'],
+  Fibula: ['Talus', 'Tibia'],
+  Talus: ['Tibia', 'Calcaneus', 'Navicular bone'],
+  Calcaneus: ['Talus', 'Cuboid bone'],
+};
+
 const CRITICAL_NV_FILTER =
-  /anterior tibial artery|deep fibular nerve|posterior tibial artery|tibial nerve|saphenous nerve|superficial fibular nerve|fibular artery|sural nerve|dorsalis pedis/i;
+  /anterior tibial artery|deep fibular nerve|posterior tibial artery|tibial nerve|saphenous nerve|superficial fibular nerve|fibular artery|sural nerve|dorsalis pedis|femoral artery|femoral vein|femoral nerve|profunda femoris|sciatic nerve|obturator|gluteal|popliteal|common fibular|peroneal|plantar|brachial|radial|ulnar|median|axillary|subclavian|aorta|iliac|vena cava|spinal/i;
 
 /**
  * Extracts lightweight spatial point samples (with tight AABBs) from the real Z-Anatomy
  * neurovascular overlay binary buffer for < 2 ms segment-to-vessel clearance checks.
+ * Accepts optional `deformedNvWorldPoints` (world Blender Z-up coordinates) so live ROM
+ * articulation and surgical vessel-loop retraction dynamically update screw clearances.
  */
 export function buildNeurovascularSpatialIndex(
   nvOverlay: LoadedZAnatomyNvOverlay | null,
+  deformedNvWorldPoints?: ReadonlyMap<string, Float32Array>,
 ): NeurovascularSpatialSample[] {
   if (!nvOverlay) return [];
   const { meta, bin } = nvOverlay;
@@ -101,10 +167,21 @@ export function buildNeurovascularSpatialIndex(
       (s as { label?: string }).label ??
       s.id.replace(/^zanv:[^:]+:/, '').replace(/\s*\([^)]+\)\s*$/, '');
     if (!CRITICAL_NV_FILTER.test(rawLabel) && !CRITICAL_NV_FILTER.test(s.id)) continue;
-    const [posOff, posBytes] = s.positions;
-    if (posOff < 0 || posBytes <= 0 || posOff + posBytes > bin.byteLength) continue;
-    const localPos = new Float32Array(bin, posOff, posBytes / 4);
-    const vertCount = Math.floor(localPos.length / 3);
+
+    const liveWorld = deformedNvWorldPoints?.get(s.id);
+    let sourcePos: Float32Array;
+    let isWorldCoords = false;
+
+    if (liveWorld && liveWorld.length >= 3) {
+      sourcePos = liveWorld;
+      isWorldCoords = true;
+    } else {
+      const [posOff, posBytes] = s.positions;
+      if (posOff < 0 || posBytes <= 0 || posOff + posBytes > bin.byteLength) continue;
+      sourcePos = new Float32Array(bin, posOff, posBytes / 4);
+    }
+
+    const vertCount = Math.floor(sourcePos.length / 3);
     if (vertCount === 0) continue;
 
     // Uniformly subsample up to 140 representative points per nerve/artery
@@ -117,9 +194,9 @@ export function buildNeurovascularSpatialIndex(
 
     let out = 0;
     for (let v = 0; v < vertCount; v += stride) {
-      const x = localPos[v * 3] + cx;
-      const y = localPos[v * 3 + 1] + cy;
-      const z = localPos[v * 3 + 2] + cz;
+      const x = isWorldCoords ? sourcePos[v * 3] : sourcePos[v * 3] + cx;
+      const y = isWorldCoords ? sourcePos[v * 3 + 1] : sourcePos[v * 3 + 1] + cy;
+      const z = isWorldCoords ? sourcePos[v * 3 + 2] : sourcePos[v * 3 + 2] + cz;
       points[out++] = x;
       points[out++] = y;
       points[out++] = z;
@@ -243,20 +320,342 @@ interface ActiveSegmentRecord {
 }
 
 /**
- * Evaluates full trajectory, cortical purchase, far-cortex protrusion, joint-space breach,
- * neurovascular proximity, and hardware-to-hardware collision across every active screw, bolt,
- * and K-wire in the current orthopaedic construct.
+ * Evaluates implant-to-bone fit, undersurface lift-off gap, angular orientation, and hip TAD.
+ */
+function evaluateImplantFit(
+  inst: PlacedImplantInstance,
+  bone: BoneGeometryData,
+  solved: SolvedImplantPlacement,
+  activeReportsForImplant: readonly ScrewSafetyReport[],
+): ImplantFitAudit {
+  const def = getImplantDefinitionById(inst.definitionId)!;
+  const isPlate = def.family === 'locking_plate' && def.plateStyle !== 'pedicle_rod';
+  const halfThickM = (solved.variant.thicknessMm / 1000) * 0.5;
+
+  let meanLiftOffMm = 0;
+  let cortexContactPct = 100;
+
+  if (isPlate && solved.spinePoints.length >= 2) {
+    let totalGapMm = 0;
+    let inContact = 0;
+    const sampleStep = Math.max(1, Math.floor(solved.spinePoints.length / 8));
+    let sampleCount = 0;
+
+    for (let i = 0; i < solved.spinePoints.length; i += sampleStep) {
+      const pt = solved.spinePoints[i];
+      const n = solved.spineNormals[i];
+      const nLen = Math.hypot(n[0], n[1], n[2]) || 1;
+      const inDir: Vec3Tuple = [-n[0] / nLen, -n[1] / nLen, -n[2] / nLen];
+      // Probe slightly from outside plate surface inward toward host cortex
+      const probeStart: Vec3Tuple = [
+        pt[0] - inDir[0] * 0.004,
+        pt[1] - inDir[1] * 0.004,
+        pt[2] - inDir[2] * 0.004,
+      ];
+      const hits = raycastBoneTriangles(bone, probeStart, inDir, 0.045);
+      sampleCount++;
+      if (hits.length > 0) {
+        const undersurfaceDistM = Math.max(0, hits[0].distance - 0.004 - halfThickM);
+        const gapMm = undersurfaceDistM * 1000;
+        totalGapMm += gapMm;
+        if (gapMm <= 2.8) inContact++;
+      } else {
+        // Plate drifted past cortical silhouette
+        totalGapMm += 8.0;
+      }
+    }
+
+    meanLiftOffMm = sampleCount > 0 ? Number((totalGapMm / sampleCount).toFixed(1)) : 0;
+    cortexContactPct = sampleCount > 0 ? Math.round((inContact / sampleCount) * 100) : 100;
+  }
+
+  // Axis alignment against host bone primary anatomical axis
+  const axisDeviationDeg = Number(
+    Math.hypot(inst.delta.rxDeg, inst.delta.ryDeg, inst.delta.rzDeg * 0.5).toFixed(1),
+  );
+  const orientationStatus: ImplantFitAudit['orientationStatus'] =
+    axisDeviationDeg > 18 ? 'malrotated' : axisDeviationDeg > 9 ? 'warning' : 'aligned';
+
+  // Baumgaertner Tip-Apex Distance (TAD) for hip cephalomedullary / DHS / cannulated neck constructs
+  let tipApexDistanceMm: number | null = null;
+  if (
+    def.targetBoneId === 'Femur' &&
+    (def.id.includes('pfna') || def.id.includes('dhs') || def.id.includes('cannulated'))
+  ) {
+    // Superior-medial femoral head apex on Z-Anatomy right Femur
+    const headApex: Vec3Tuple = [
+      bone.boundsMax[0] - 0.006,
+      (bone.boundsMin[1] + bone.boundsMax[1]) * 0.5,
+      bone.boundsMax[2] - 0.012,
+    ];
+    const headScrews = activeReportsForImplant.filter(
+      (r) =>
+        r.diameterMm >= 7.0 ||
+        r.label.toLowerCase().includes('blade') ||
+        r.label.toLowerCase().includes('lag') ||
+        r.label.toLowerCase().includes('neck'),
+    );
+    if (headScrews.length > 0) {
+      // Closest head lag/blade tip to femoral head apex (AP + Lateral combined TAD ≈ 1.45 × 3D Euclidean distance)
+      let minDistMm = Infinity;
+      for (const s of headScrews) {
+        const d3d =
+          Math.hypot(
+            s.tipPoint[0] - headApex[0],
+            s.tipPoint[1] - headApex[1],
+            s.tipPoint[2] - headApex[2],
+          ) * 1000;
+        if (d3d < minDistMm) minDistMm = d3d;
+      }
+      tipApexDistanceMm = Number((minDistMm * 1.38).toFixed(1));
+    }
+  }
+
+  const fitStatus: ImplantFitAudit['fitStatus'] =
+    !isPlate
+      ? 'flush'
+      : meanLiftOffMm > 4.5 || cortexContactPct < 45
+        ? 'detached'
+        : meanLiftOffMm > 2.2 || cortexContactPct < 75
+          ? 'elevated'
+          : 'flush';
+
+  let fitMessage = 'Anatomic cortex contour seated';
+  if (def.family === 'external_fixator') {
+    fitMessage =
+      orientationStatus === 'aligned'
+        ? 'Safe-corridor Schanz pins · ~44 mm carbon-bar clearance'
+        : `Frame axis deviation ${axisDeviationDeg}° — align spanning bar to limb axis`;
+  } else if (!isPlate) {
+    fitMessage =
+      tipApexDistanceMm !== null
+        ? tipApexDistanceMm <= 25
+          ? `Canal aligned · TAD ${tipApexDistanceMm} mm (<25 mm optimal)`
+          : `Canal aligned · TAD ${tipApexDistanceMm} mm (>25 mm cut-out risk)`
+        : orientationStatus === 'aligned'
+          ? 'Aligned to medullary/anatomical axis'
+          : `Axis deviation ${axisDeviationDeg}° — re-center to anatomical axis`;
+  } else if (fitStatus === 'detached') {
+    fitMessage = `Elevated ${meanLiftOffMm} mm off cortex (${cortexContactPct}% contact) — snap flush to reduce screw bending`;
+  } else if (fitStatus === 'elevated') {
+    fitMessage = `Moderate lift-off ${meanLiftOffMm} mm (${cortexContactPct}% contact) — acceptable for bridge LCP`;
+  } else if (orientationStatus === 'malrotated') {
+    fitMessage = `Flush fit but ${axisDeviationDeg}° off longitudinal axis`;
+  } else {
+    fitMessage = `Flush cortical seating (${meanLiftOffMm} mm gap · ${cortexContactPct}% contact)`;
+  }
+
+  return {
+    instanceId: inst.instanceId,
+    definitionId: def.id,
+    shortName: def.shortName,
+    targetBoneId: def.targetBoneId,
+    meanLiftOffMm,
+    cortexContactPct,
+    axisAlignmentDeg: axisDeviationDeg,
+    tipApexDistanceMm,
+    orientationStatus,
+    fitStatus,
+    fitMessage,
+  };
+}
+
+/**
+ * Evaluates AO construct biomechanics stability metrics (working length, screw density,
+ * cortical purchase count, stability mode, and actionable surgical recommendations).
+ */
+export function computeConstructBiomechanicsMetrics(params: {
+  implants: readonly PlacedImplantInstance[];
+  reports: readonly ScrewSafetyReport[];
+  fitAudits: readonly ImplantFitAudit[];
+}): ConstructBiomechanicsMetrics {
+  const { implants, reports, fitAudits } = params;
+  const visible = implants.filter((i) => i.visible);
+  if (visible.length === 0) {
+    return {
+      fixationPrinciple: 'none',
+      principleLabel: 'No Active Fixation',
+      workingLengthMm: 0,
+      screwDensityRatio: 0,
+      effectiveCortices: 0,
+      stabilityGrade: 'suboptimal',
+      headline: 'Place an implant from the catalogue to evaluate fixation biomechanics.',
+      recommendations: [],
+    };
+  }
+
+  let hasNail = false;
+  let hasPlate = false;
+  let hasExFix = false;
+  let hasProsthesis = false;
+  let hasLagScrew = false;
+  let totalHoles = 0;
+
+  for (const inst of visible) {
+    const def = getImplantDefinitionById(inst.definitionId);
+    if (!def) continue;
+    totalHoles += inst.screws.length;
+    if (def.family === 'im_nail') hasNail = true;
+    else if (def.family === 'external_fixator') hasExFix = true;
+    else if (def.family === 'locking_plate') hasPlate = true;
+    else if (def.family === 'prosthesis') hasProsthesis = true;
+    else if (def.family === 'screw') hasLagScrew = true;
+  }
+
+  let fixationPrinciple: FixationPrinciple = 'relative_stability';
+  let principleLabel = 'Relative Stability (Bridge Construct)';
+
+  if (hasProsthesis && !hasPlate && !hasNail) {
+    fixationPrinciple = 'arthroplasty';
+    principleLabel = 'Prosthetic Joint Reconstruction';
+  } else if (hasExFix && !hasPlate && !hasNail) {
+    fixationPrinciple = 'relative_stability';
+    principleLabel = 'External Fixation (Damage-Control Spanning Frame)';
+  } else if (hasNail) {
+    fixationPrinciple = 'load_sharing';
+    principleLabel = 'Load-Sharing (Intramedullary Nail)';
+  } else if (hasLagScrew && !hasPlate) {
+    fixationPrinciple = 'absolute_stability';
+    principleLabel = 'Absolute Stability (Lag Compression)';
+  } else if (hasPlate) {
+    const density = totalHoles > 0 ? reports.length / totalHoles : 0;
+    if (density >= 0.72) {
+      fixationPrinciple = 'absolute_stability';
+      principleLabel = 'Absolute / Rigid Plate Fixation';
+    } else {
+      fixationPrinciple = 'relative_stability';
+      principleLabel = 'Relative Stability (Bridge LCP)';
+    }
+  }
+
+  // Compute working length (axial span across active screw origins)
+  let workingLengthMm = 0;
+  if (reports.length >= 2) {
+    let maxSpanM = 0;
+    for (let i = 0; i < reports.length; i++) {
+      for (let j = i + 1; j < reports.length; j++) {
+        const d = Math.hypot(
+          reports[i].origin[0] - reports[j].origin[0],
+          reports[i].origin[1] - reports[j].origin[1],
+          reports[i].origin[2] - reports[j].origin[2],
+        );
+        if (d > maxSpanM) maxSpanM = d;
+      }
+    }
+    workingLengthMm = Number((maxSpanM * 1000).toFixed(1));
+  }
+
+  const screwDensityRatio =
+    totalHoles > 0 ? Number((reports.length / totalHoles).toFixed(2)) : 0;
+
+  let effectiveCortices = 0;
+  for (const r of reports) {
+    if (r.status === 'joint_breach' || r.status === 'hardware_collision') continue;
+    if (r.status === 'unicortical' || r.bicorticalPurchaseMm < 10) {
+      effectiveCortices += 1;
+    } else {
+      effectiveCortices += 2;
+    }
+  }
+
+  const recommendations: string[] = [];
+  const jointBreaches = reports.filter((r) => r.jointBreach).length;
+  const collisions = reports.filter((r) => Boolean(r.collidingWithLabel)).length;
+  const overPen = reports.filter((r) => r.status === 'overpenetrated').length;
+  const detachedPlates = fitAudits.filter((f) => f.fitStatus === 'detached');
+  const highTad = fitAudits.find((f) => f.tipApexDistanceMm !== null && f.tipApexDistanceMm > 25);
+  const goodTad = fitAudits.find((f) => f.tipApexDistanceMm !== null && f.tipApexDistanceMm <= 25);
+
+  if (jointBreaches > 0) {
+    recommendations.push(
+      `${jointBreaches} screw(s) penetrate adjacent joint space — shorten or redirect away from articular cartilage.`,
+    );
+  }
+  if (collisions > 0) {
+    recommendations.push(
+      `Hardware trajectory conflict detected — adjust polyaxial pitch/yaw cone by 5°–10°.`,
+    );
+  }
+  if (highTad) {
+    recommendations.push(
+      `Hip Tip-Apex Distance is ${highTad.tipApexDistanceMm} mm (>25 mm threshold) — deepen blade/lag into center-center femoral head.`,
+    );
+  } else if (goodTad) {
+    recommendations.push(
+      `Hip Tip-Apex Distance ${goodTad.tipApexDistanceMm} mm (<25 mm benchmark) — favorable resistance to varus cut-out.`,
+    );
+  }
+  if (detachedPlates.length > 0) {
+    recommendations.push(
+      `${detachedPlates[0].shortName} lifted ${detachedPlates[0].meanLiftOffMm} mm off cortex — snap flush to minimize screw cantilever bending.`,
+    );
+  }
+  if (overPen > 0 && recommendations.length < 3) {
+    recommendations.push(
+      `${overPen} screw(s) protrude >4.5 mm past far cortex — downsize by 2–4 mm to protect soft tissues.`,
+    );
+  }
+  if (hasPlate && reports.length < 4 && totalHoles >= 4 && recommendations.length < 3) {
+    recommendations.push(
+      `Only ${reports.length} active screws (${effectiveCortices} cortices) — aim for ≥6 cortices per main fragment.`,
+    );
+  }
+  if (recommendations.length === 0) {
+    if (hasProsthesis) {
+      recommendations.push('Component stem alignment and joint-line seating are within target tolerances.');
+    } else {
+      recommendations.push(
+        `${effectiveCortices} effective cortices across ${workingLengthMm.toFixed(0)} mm span with safe articular & cortical clearance.`,
+      );
+    }
+  }
+
+  let stabilityGrade: ConstructBiomechanicsMetrics['stabilityGrade'] = 'optimal';
+  if (jointBreaches > 0 || collisions > 0 || detachedPlates.length > 0 || Boolean(highTad)) {
+    stabilityGrade = 'suboptimal';
+  } else if (
+    overPen > 0 ||
+    (!hasProsthesis && reports.length < 2 && totalHoles >= 2) ||
+    fitAudits.some((f) => f.orientationStatus === 'malrotated')
+  ) {
+    stabilityGrade = 'adequate';
+  }
+
+  const headline =
+    stabilityGrade === 'optimal'
+      ? `${principleLabel} · ${effectiveCortices} cortices · ${workingLengthMm.toFixed(0)} mm span`
+      : stabilityGrade === 'adequate'
+        ? `${principleLabel} · Minor length/alignment refinement recommended`
+        : `${principleLabel} · Geometric or biomechanical risk requires correction`;
+
+  return {
+    fixationPrinciple,
+    principleLabel,
+    workingLengthMm,
+    screwDensityRatio,
+    effectiveCortices,
+    stabilityGrade,
+    headline,
+    recommendations: recommendations.slice(0, 3),
+  };
+}
+
+/**
+ * Evaluates full trajectory, cortical purchase, far-cortex protrusion, multi-region joint-space breach,
+ * neurovascular proximity, hardware collision, implant-to-bone fit, and construct biomechanics
+ * across all 9 anatomical regions.
  */
 export function evaluateConstructSafety(params: {
   implants: readonly PlacedImplantInstance[];
   bonesById: ReadonlyMap<string, BoneGeometryData>;
-  jointBone?: BoneGeometryData | null; // e.g., Talus for tibiotalar articular breach check
+  jointBone?: BoneGeometryData | null; // Optional explicit joint bone (e.g., Talus in legacy tests)
   nvSamples?: readonly NeurovascularSpatialSample[];
   solvedPlacements?: ReadonlyMap<string, SolvedImplantPlacement>;
 }): ConstructSafetySummary {
   const { implants, bonesById, jointBone = null, nvSamples = [], solvedPlacements } = params;
 
   const reports: ScrewSafetyReport[] = [];
+  const fitAudits: ImplantFitAudit[] = [];
   const activeSegments: ActiveSegmentRecord[] = [];
   const nailShaftSegments: { instanceId: string; label: string; a: Vec3Tuple; b: Vec3Tuple; radiusM: number }[] = [];
 
@@ -269,6 +668,7 @@ export function evaluateConstructSafety(params: {
     if (!bone) continue;
 
     const solved = solvedPlacements?.get(inst.instanceId) ?? solveImplantPlacement(bone, inst, def);
+    const reportsStartIdx = reports.length;
 
     if (def.family === 'im_nail' && solved.spinePoints.length >= 2) {
       const nailR = ((solved.variant.diameterMm ?? 10) / 1000) * 0.5;
@@ -283,6 +683,22 @@ export function evaluateConstructSafety(params: {
       }
     }
 
+    // Resolve adjacent articular bones for multi-region joint penetration validation
+    const neighborIds = new Set<string>(
+      def.articularNeighborBoneIds ?? REGION_ARTICULAR_NEIGHBORS[def.targetBoneId] ?? [],
+    );
+    const neighborBones: BoneGeometryData[] = [];
+    if (jointBone && jointBone.boneId !== def.targetBoneId) {
+      neighborBones.push(jointBone);
+      neighborIds.delete(jointBone.boneId);
+    }
+    for (const nId of neighborIds) {
+      const nb = bonesById.get(nId);
+      if (nb && nb.boneId !== def.targetBoneId) neighborBones.push(nb);
+    }
+
+    const isSpanningSpineConstruct =
+      def.plateStyle === 'pedicle_rod' || def.plateStyle === 'cervical_acdf';
     const holeMap = new Map(solved.holes.map((h) => [h.holeId, h]));
 
     for (const screw of inst.screws) {
@@ -317,7 +733,6 @@ export function evaluateConstructSafety(params: {
         nearCortexPoint = boneHits[0].point;
       }
       if (boneHits.length >= 2) {
-        // Choose the farthest cortex exit along the ray (for hollow/thick metaphyses)
         const exitHit = boneHits[boneHits.length - 1];
         farCortexDist = Math.max(0, exitHit.distance - probeBackM);
         farCortexPoint = exitHit.point;
@@ -333,29 +748,44 @@ export function evaluateConstructSafety(params: {
         bicorticalPurchaseMm = Math.max(0, lengthM - nearCortexDist) * 1000;
       }
 
-      // Check intra-articular tibiotalar joint breach against Talus mesh + subchondral plafond line
+      // Multi-region intra-articular joint penetration check across adjacent articular bones
       let jointBreach = false;
       let jointMarginMm: number | null = null;
-      if (jointBone && def.targetBoneId === 'Tibia') {
-        const jointHits = raycastBoneTriangles(jointBone, hole.origin, dir, lengthM + 0.002);
-        if (jointHits.length > 0 && jointHits[0].distance <= lengthM + 0.0005) {
-          jointBreach = true;
-          jointMarginMm = 0;
-        } else {
-          // Compute minimum vertical/3D margin from screw shaft to talar dome top Z
-          const talusDomeZ = jointBone.boundsMax[2];
-          const minScrewZ = Math.min(hole.origin[2], tipPoint[2]);
-          const marginMm = (minScrewZ - talusDomeZ) * 1000;
-          jointMarginMm = Number(marginMm.toFixed(1));
-          // Also check if tip sits inside Talus AABB
-          const tipInsideTalusBox =
-            tipPoint[0] >= jointBone.boundsMin[0] &&
-            tipPoint[0] <= jointBone.boundsMax[0] &&
-            tipPoint[1] >= jointBone.boundsMin[1] &&
-            tipPoint[1] <= jointBone.boundsMax[1] &&
-            tipPoint[2] <= talusDomeZ + 0.0012;
-          if (tipInsideTalusBox || marginMm < 0.8) {
+      let breachedJointBoneName: string | null = null;
+      const isIntentionalTransArticular =
+        screw.kind === 'kwire_16' ||
+        def.id === 'imp-foot-lisfranc-screws' ||
+        def.id === 'imp-hip-si-screw' ||
+        isSpanningSpineConstruct;
+
+      if (!isIntentionalTransArticular && neighborBones.length > 0) {
+        for (const nb of neighborBones) {
+          const jointHits = raycastBoneTriangles(nb, hole.origin, dir, lengthM + 0.002);
+          if (jointHits.length > 0 && jointHits[0].distance <= lengthM + 0.0005) {
             jointBreach = true;
+            jointMarginMm = 0;
+            breachedJointBoneName = nb.boneId;
+            break;
+          }
+          // Special high-sensitivity subchondral plafond margin check for distal Tibia → Talus
+          if (def.targetBoneId === 'Tibia' && nb.boneId === 'Talus') {
+            const talusDomeZ = nb.boundsMax[2];
+            const minScrewZ = Math.min(hole.origin[2], tipPoint[2]);
+            const marginMm = Number(((minScrewZ - talusDomeZ) * 1000).toFixed(1));
+            if (jointMarginMm === null || marginMm < jointMarginMm) {
+              jointMarginMm = marginMm;
+            }
+            const tipInsideTalusBox =
+              tipPoint[0] >= nb.boundsMin[0] &&
+              tipPoint[0] <= nb.boundsMax[0] &&
+              tipPoint[1] >= nb.boundsMin[1] &&
+              tipPoint[1] <= nb.boundsMax[1] &&
+              tipPoint[2] <= talusDomeZ + 0.0012;
+            if (tipInsideTalusBox || marginMm < 0.8) {
+              jointBreach = true;
+              breachedJointBoneName = 'Talus';
+              break;
+            }
           }
         }
       }
@@ -397,7 +827,6 @@ export function evaluateConstructSafety(params: {
       }
 
       if (bestNvDistSq < Infinity) {
-        // Subtract screw radius so clearance is surface-to-vessel
         const clearanceM = Math.max(0, Math.sqrt(bestNvDistSq) - (screw.diameterMm / 1000) * 0.5);
         nearestNvClearanceMm = Number((clearanceM * 1000).toFixed(1));
       }
@@ -417,6 +846,7 @@ export function evaluateConstructSafety(params: {
         protrusionMm: Number(protrusionMm.toFixed(1)),
         jointMarginMm,
         jointBreach,
+        breachedJointBoneName,
         nearestNvName,
         nearestNvClearanceMm,
         nearestNvPoint,
@@ -439,6 +869,8 @@ export function evaluateConstructSafety(params: {
         ignoreSameImplantNail: def.family === 'im_nail',
       });
     }
+
+    fitAudits.push(evaluateImplantFit(inst, bone, solved, reports.slice(reportsStartIdx)));
   }
 
   // Pass 2: Hardware-to-hardware collision detection (screw-vs-screw & screw-vs-IM nail)
@@ -446,7 +878,6 @@ export function evaluateConstructSafety(params: {
     const segA = activeSegments[i];
     const repA = reports[i];
 
-    // Check against all other active screws
     for (let j = i + 1; j < reports.length; j++) {
       const segB = activeSegments[j];
       const { distance, midpoint } = segmentToSegmentDistance(segA.a, segA.b, segB.a, segB.b);
@@ -463,7 +894,6 @@ export function evaluateConstructSafety(params: {
       }
     }
 
-    // Check against IM nails belonging to OTHER implants (e.g., plate screw hitting IM nail)
     if (!segA.ignoreSameImplantNail) {
       for (const nailSeg of nailShaftSegments) {
         if (nailSeg.instanceId === segA.instanceId) continue;
@@ -483,11 +913,13 @@ export function evaluateConstructSafety(params: {
   let criticalCount = 0;
 
   for (const r of reports) {
-    const isKWire = r.diameterMm <= 2.1;
+    const isKWire = r.diameterMm <= 1.7;
     if (r.jointBreach) {
       r.status = 'joint_breach';
       r.statusLabel = 'Joint Breach';
-      r.detailMessage = 'Intra-articular tibiotalar joint penetration — shorten or angle proximally';
+      r.detailMessage = r.breachedJointBoneName
+        ? `Intra-articular penetration into ${r.breachedJointBoneName} — shorten or redirect`
+        : 'Intra-articular joint penetration — shorten or angle away from joint';
       criticalCount++;
     } else if (r.collidingWithLabel) {
       r.status = 'hardware_collision';
@@ -535,11 +967,22 @@ export function evaluateConstructSafety(params: {
     }
   }
 
+  const biomechanics = computeConstructBiomechanicsMetrics({
+    implants,
+    reports,
+    fitAudits,
+  });
+
+  const hasFitCritical = fitAudits.some(
+    (f) => f.fitStatus === 'detached' || (f.tipApexDistanceMm !== null && f.tipApexDistanceMm > 25),
+  );
   const overallStatus =
-    criticalCount > 0 ? 'critical' : warningCount > 0 ? 'warning' : 'safe';
+    criticalCount > 0 || hasFitCritical ? 'critical' : warningCount > 0 ? 'warning' : 'safe';
 
   return {
     reports,
+    fitAudits,
+    biomechanics,
     totalActiveScrews: reports.length,
     safeCount,
     warningCount,
@@ -547,3 +990,4 @@ export function evaluateConstructSafety(params: {
     overallStatus,
   };
 }
+
