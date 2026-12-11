@@ -9,6 +9,7 @@
 
 import * as THREE from 'three';
 import type { BodyBookStructureJson } from './types';
+import { computeFemurLandmarks, computeVertebraLandmarks } from './anatomicalLandmarks';
 import {
   SCREW_KIND_META,
   getActiveHolesForVariant,
@@ -54,6 +55,55 @@ export interface SolvedHolePose {
   /** Outward surface normal at the plate hole */
   normal: Vec3Tuple;
   spec: ImplantHoleSpec;
+}
+
+/**
+ * Moves a screw/K-wire start point onto the bone surface along its own axis (a rigid shift).
+ * Looks 30 mm behind the start; if nothing is hit, tries parallel offsets in a ring up to 9 mm.
+ * Returns the start point unchanged when no offset hits (the safety checks then flag it).
+ */
+export function seatAxisOnBone(
+  bone: BoneGeometryData,
+  start: Vec3Tuple,
+  dir: Vec3Tuple,
+): Vec3Tuple {
+  const len = Math.hypot(dir[0], dir[1], dir[2]) || 1;
+  const d: Vec3Tuple = [dir[0] / len, dir[1] / len, dir[2] / len];
+  // two axes perpendicular to the wire
+  const ref: Vec3Tuple = Math.abs(d[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
+  let ux = d[1] * ref[2] - d[2] * ref[1];
+  let uy = d[2] * ref[0] - d[0] * ref[2];
+  let uz = d[0] * ref[1] - d[1] * ref[0];
+  const ul = Math.hypot(ux, uy, uz) || 1;
+  ux /= ul; uy /= ul; uz /= ul;
+  const vx = d[1] * uz - d[2] * uy;
+  const vy = d[2] * ux - d[0] * uz;
+  const vz = d[0] * uy - d[1] * ux;
+  const tryAt = (a: number, b: number): Vec3Tuple | null => {
+    const o: Vec3Tuple = [
+      start[0] + ux * a + vx * b,
+      start[1] + uy * a + vy * b,
+      start[2] + uz * a + vz * b,
+    ];
+    const probe: Vec3Tuple = [o[0] - d[0] * 0.03, o[1] - d[1] * 0.03, o[2] - d[2] * 0.03];
+    const hit = raycastBoneTriangles(bone, probe, d, 0.09)[0];
+    if (!hit) return null;
+    return [
+      hit.point[0] - d[0] * 0.0008,
+      hit.point[1] - d[1] * 0.0008,
+      hit.point[2] - d[2] * 0.0008,
+    ];
+  };
+  const direct = tryAt(0, 0);
+  if (direct) return direct;
+  for (let r = 0.002; r <= 0.016; r += 0.002) {
+    for (let k = 0; k < 12; k++) {
+      const ang = (k * Math.PI) / 6;
+      const p = tryAt(Math.cos(ang) * r, Math.sin(ang) * r);
+      if (p) return p;
+    }
+  }
+  return start;
 }
 
 export interface SolvedImplantPlacement {
@@ -506,20 +556,35 @@ export function solveImplantPlacement(
   bone: BoneGeometryData,
   instance: PlacedImplantInstance,
   defOverride?: ImplantDefinition,
+  /** Optional lookup for neighbouring bones (spine constructs span several vertebrae) */
+  getNeighbourBone?: (boneId: string) => BoneGeometryData | null,
 ): SolvedImplantPlacement {
   const def = defOverride ?? getImplantDefinitionById(instance.definitionId);
   if (!def) {
     throw new Error(`Implant definition not found: ${instance.definitionId}`);
   }
+  const spineNeighbours: BoneGeometryData[] | null =
+    getNeighbourBone && (def.plateStyle === 'pedicle_rod' || def.plateStyle === 'cervical_acdf')
+      ? (def.articularNeighborBoneIds ?? [])
+          .map((id) => getNeighbourBone(id))
+          .filter((b): b is BoneGeometryData => !!b)
+      : null;
   const variant =
     def.sizeVariants.find((v) => v.id === instance.variantId) ?? def.sizeVariants[0];
 
   const isYAxis = def.longAxis === 'y';
   const isXAxis = def.longAxis === 'x';
-  const isMirroredLeft = instance.anatomicalSide === 'left';
+  // Landmark-driven profile (DHS): head centre / neck axis come from the bone mesh itself, so
+  // laterality is taken from the landmarks (head side), not from the Left/Right flag.
+  const femurLm = def.plateStyle === 'dhs_barrel' ? computeFemurLandmarks(bone) : null;
+  const isMirroredLeft = instance.anatomicalSide === 'left' && !femurLm;
   // Mirror azimuth cleanly across the sagittal plane (X -> -X) when Left side is selected
-  const effectiveAzimuthDeg =
+  let effectiveAzimuthDeg =
     isMirroredLeft && !isXAxis ? 180 - def.cortexAzimuthDeg : def.cortexAzimuthDeg;
+  if (femurLm) effectiveAzimuthDeg = femurLm.medialSignX === 1 ? 180 : 0; // lateral side of this femur
+  /** DHS lag-screw seat on the plate, on the neck axis (set below when landmarks exist) */
+  let dhsLagOrigin: Vec3Tuple | null = null;
+  let dhsTLag = 0.9;
   const rawSpine: Vec3Tuple[] = [];
   const rawNormals: Vec3Tuple[] = [];
 
@@ -707,6 +772,24 @@ export function solveImplantPlacement(
       zStart = Math.max(bone.boundsMin[2] + 0.015, zEnd - lengthM);
     }
 
+    // DHS: height of the plate is set so the lag-screw hole sits ON the neck axis where it leaves
+    // the lateral cortex (landmark), instead of at a fixed fraction of the femur's height.
+    if (femurLm) {
+      const lagSpec = def.holes.find((h) => h.holeId === 'dhs-lag');
+      const tLag = lagSpec?.tLong ?? 0.9;
+      dhsTLag = tLag;
+      const nd = femurLm.neckDirOut;
+      const standoffAlong =
+        ((variant.thicknessMm / 1000) * 0.42 + 0.0013) / Math.max(0.3, Math.abs(nd[0]));
+      dhsLagOrigin = [
+        femurLm.lateralEntry[0] + nd[0] * standoffAlong,
+        femurLm.lateralEntry[1] + nd[1] * standoffAlong,
+        femurLm.lateralEntry[2] + nd[2] * standoffAlong,
+      ];
+      zStart = dhsLagOrigin[2] - tLag * lengthM;
+      zEnd = zStart + lengthM;
+    }
+
     // For spinal pedicle rod constructs spanning adjacent vertebrae (lengthM > single vertebra zSpan),
     // extend symmetrically above & below the target vertebra center so bilateral rods bridge cleanly!
     if (def.plateStyle === 'pedicle_rod' || def.plateStyle === 'cervical_acdf') {
@@ -728,12 +811,33 @@ export function solveImplantPlacement(
           ? bone.boundsMax[1] + 0.004 // Posterior to transverse processes / facets
           : bone.boundsMin[1] - 0.002; // Flush on anterior cervical vertebral body
       const outN: Vec3Tuple = def.plateStyle === 'pedicle_rod' ? [0, 1, 0] : [0, -1, 0];
+      const isRod = def.plateStyle === 'pedicle_rod';
+      // The construct spans neighbouring vertebrae: follow whichever vertebra is nearest in height
+      const spineBones = [bone, ...(spineNeighbours ?? [])];
+      const anchorFor = (z: number): number => {
+        let best = spineBones[0];
+        let bestD = Infinity;
+        for (const vb of spineBones) {
+          const d = Math.abs(z - (vb.boundsMin[2] + vb.boundsMax[2]) * 0.5);
+          if (d < bestD) { bestD = d; best = vb; }
+        }
+        return isRod ? best.boundsMax[1] + 0.004 : best.boundsMin[1] - 0.002;
+      };
+      const anchors: number[] = [];
+      for (let i = 0; i < sampleCount; i++) {
+        anchors.push(spineNeighbours?.length ? anchorFor(zStart + ((zEnd - zStart) * i) / (sampleCount - 1)) : anchorY);
+      }
+      for (let pass = 0; pass < 2; pass++) {
+        for (let i = 1; i < anchors.length - 1; i++) {
+          anchors[i] = anchors[i - 1] * 0.25 + anchors[i] * 0.5 + anchors[i + 1] * 0.25;
+        }
+      }
       for (let i = 0; i < sampleCount; i++) {
         const t = i / (sampleCount - 1);
         const z = zStart + (zEnd - zStart) * t;
         // Gentle physiological lordotic curve along lumbar/cervical spine
-        const lordosisY = Math.sin(t * Math.PI) * (def.plateStyle === 'pedicle_rod' ? -0.0035 : -0.0015);
-        rawSpine.push([cx, anchorY + lordosisY, z]);
+        const lordosisY = Math.sin(t * Math.PI) * (isRod ? -0.0035 : -0.0015);
+        rawSpine.push([cx, anchors[i] + lordosisY, z]);
         rawNormals.push(outN);
       }
     } else if (def.family === 'im_nail' || def.family === 'prosthesis' || def.defaultSnapMode === 'medullary_canal') {
@@ -763,10 +867,16 @@ export function solveImplantPlacement(
           ? (variant.thicknessMm / 1000) * 0.42 + 0.0003
           : 0.0012;
 
+      // DHS: slide the plate's centreline sideways (AP) so it passes through the lag-screw seat.
+      const yShift =
+        dhsLagOrigin && canal.length
+          ? dhsLagOrigin[1] - canal[Math.round(dhsTLag * (canal.length - 1))].cy
+          : 0;
+
       for (let i = 0; i < canal.length; i++) {
         const s = canal[i];
         const probeDist = Math.max(s.radiusX, s.radiusY) + 0.065;
-        const probeOrigin: Vec3Tuple = [s.cx + outX * probeDist, s.cy + outY * probeDist, s.z];
+        const probeOrigin: Vec3Tuple = [s.cx + outX * probeDist, s.cy + yShift + outY * probeDist, s.z];
         const hits = raycastBoneTriangles(bone, probeOrigin, [-outX, -outY, 0], probeDist + 0.04);
 
         if (hits.length > 0) {
@@ -788,7 +898,7 @@ export function solveImplantPlacement(
         } else {
           rawSpine.push([
             s.cx + outX * (s.radiusX + standoffM),
-            s.cy + outY * (s.radiusY + standoffM),
+            s.cy + yShift + outY * (s.radiusY + standoffM),
             s.z,
           ]);
           rawNormals.push([outX, outY, 0]);
@@ -805,6 +915,62 @@ export function solveImplantPlacement(
       for (let i = 1; i < rawSpine.length - 1; i++) {
         rawSpine[i][0] = smoothedX[i];
         rawSpine[i][1] = smoothedY[i];
+      }
+
+      // Plate roll correction (shared rule for all plates): a plate is flat across its width, but
+      // the bone is round. Measure the bone surface under both long edges and tilt the plate's
+      // normal about its length so both edges sit at the same distance (small rigid roll,
+      // clamped to ±12°; never reshapes the plate). Runs once per placement change.
+      if (def.family === 'locking_plate' && !femurLm && rawSpine.length >= 3) {
+        const halfW = Math.max(0.004, variant.widthMm / 2000);
+        const maxTilt = 0.21; // rad
+        const tilts: number[] = rawSpine.map((p, i) => {
+          const a = rawSpine[Math.max(0, i - 1)];
+          const b = rawSpine[Math.min(rawSpine.length - 1, i + 1)];
+          let tx = b[0] - a[0], ty = b[1] - a[1], tz = b[2] - a[2];
+          const tl = Math.hypot(tx, ty, tz) || 1;
+          tx /= tl; ty /= tl; tz /= tl;
+          const n = rawNormals[i];
+          // binormal = tangent × normal
+          let bx = ty * n[2] - tz * n[1], by = tz * n[0] - tx * n[2], bz = tx * n[1] - ty * n[0];
+          const bl = Math.hypot(bx, by, bz);
+          if (bl < 1e-6) return 0;
+          bx /= bl; by /= bl; bz /= bl;
+          const dist = (sign: number): number | null => {
+            const o: Vec3Tuple = [
+              p[0] + bx * halfW * sign + n[0] * 0.03,
+              p[1] + by * halfW * sign + n[1] * 0.03,
+              p[2] + bz * halfW * sign + n[2] * 0.03,
+            ];
+            const h = raycastBoneTriangles(bone, o, [-n[0], -n[1], -n[2]], 0.08)[0];
+            return h ? h.distance : null;
+          };
+          const dPos = dist(1);
+          const dNeg = dist(-1);
+          if (dPos === null || dNeg === null) return 0;
+          const diff = dPos - dNeg; // >0: +binormal edge is farther from bone
+          if (Math.abs(diff) < 0.0008) return 0;
+          return Math.max(-maxTilt, Math.min(maxTilt, Math.atan2(diff, 2 * halfW)));
+        });
+        for (let i = 0; i < rawSpine.length; i++) {
+          const prevT = tilts[Math.max(0, i - 1)];
+          const nextT = tilts[Math.min(tilts.length - 1, i + 1)];
+          const th = tilts[i] * 0.6 + (prevT + nextT) * 0.2;
+          if (Math.abs(th) < 1e-4) continue;
+          const a = rawSpine[Math.max(0, i - 1)];
+          const b = rawSpine[Math.min(rawSpine.length - 1, i + 1)];
+          let tx = b[0] - a[0], ty = b[1] - a[1], tz = b[2] - a[2];
+          const tl = Math.hypot(tx, ty, tz) || 1;
+          tx /= tl; ty /= tl; tz /= tl;
+          const n = rawNormals[i];
+          let bx = ty * n[2] - tz * n[1], by = tz * n[0] - tx * n[2], bz = tx * n[1] - ty * n[0];
+          const bl = Math.hypot(bx, by, bz) || 1;
+          bx /= bl; by /= bl; bz /= bl;
+          const tn = Math.tan(th);
+          const nx = n[0] + bx * tn, ny = n[1] + by * tn, nz = n[2] + bz * tn;
+          const nl = Math.hypot(nx, ny, nz) || 1;
+          rawNormals[i] = [nx / nl, ny / nl, nz / nl];
+        }
       }
     }
   }
@@ -869,10 +1035,24 @@ export function solveImplantPlacement(
       basePt[1] + by * transM,
       basePt[2] + bz * transM,
     ];
-    const baseDir: Vec3Tuple = isMirroredLeft
+    const flipX = isMirroredLeft || femurLm?.medialSignX === -1;
+    const baseDir: Vec3Tuple = flipX
       ? [-spec.defaultDir[0], spec.defaultDir[1], spec.defaultDir[2]]
       : [spec.defaultDir[0], spec.defaultDir[1], spec.defaultDir[2]];
     const dir = applyDeltaRotationToVec(baseDir, effectiveDelta);
+
+    // DHS lag screw: seat on the neck axis, aim along it into the head (landmark-driven).
+    if (femurLm && dhsLagOrigin && spec.holeId === 'dhs-lag') {
+      const nd = femurLm.neckDirOut;
+      return {
+        holeId: spec.holeId,
+        label: spec.label,
+        origin: applyDeltaToPoint(dhsLagOrigin, midPt, effectiveDelta),
+        direction: applyDeltaRotationToVec([-nd[0], -nd[1], -nd[2]], effectiveDelta),
+        normal: norm,
+        spec,
+      };
+    }
 
     // For IM nail interlocking bolts & cephalomedullary blades, place entry on near cortex along -dir!
     let origin = rawOrigin;
@@ -897,6 +1077,47 @@ export function solveImplantPlacement(
           rawOrigin[2] - dir[2] * 0.022,
         ];
       }
+    }
+
+    // Free-standing screws and K-wires (no plate to carry them): seat the start point on the bone
+    // surface along the wire's own axis. If the axis misses the bone, search a small ring of
+    // parallel offsets (≤ 16 mm) and take the nearest one that hits. Rigid shift only.
+    if (def.family === 'screw' || def.family === 'k_wire') {
+      origin = seatAxisOnBone(bone, rawOrigin, dir);
+    }
+
+    // Spine plates/rods: each screw belongs to the vertebra at its height (T12 / L1 / L2 …).
+    // Seat the screw into that vertebra's pedicle/body; the head stands proud on the rod/plate.
+    if ((def.plateStyle === 'pedicle_rod' || def.plateStyle === 'cervical_acdf') && spineNeighbours) {
+      let host = bone;
+      let bestD = Infinity;
+      for (const vb of [bone, ...spineNeighbours]) {
+        const d = Math.abs(rawOrigin[2] - (vb.boundsMin[2] + vb.boundsMax[2]) * 0.5);
+        if (d < bestD) { bestD = d; host = vb; }
+      }
+      // Thoracolumbar pedicle screws: use the pedicle trajectory found inside this vertebra (path
+      // verified to stay inside bone). Only trusted when it keeps >= 3 mm from the cortex.
+      const vlm = def.plateStyle === 'pedicle_rod' ? computeVertebraLandmarks(host) : null;
+      const hostMidX = (host.boundsMin[0] + host.boundsMax[0]) / 2;
+      // hole position is already in placed space: undo the delta to look up the bone-space side
+      const sideSign: 1 | -1 = rawOrigin[0] >= hostMidX ? 1 : -1;
+      const traj = vlm?.trajectories.find((t) => t.sideSign === sideSign && t.minClearanceM >= 0.003);
+      if (traj) {
+        const e = applyDeltaToPoint(traj.entry, midPt, effectiveDelta);
+        const td = applyDeltaRotationToVec(traj.dir, effectiveDelta);
+        const proud = 0.004; // tulip head stands proud of the cortex
+        return {
+          holeId: spec.holeId,
+          label: spec.label,
+          origin: [e[0] - td[0] * proud, e[1] - td[1] * proud, e[2] - td[2] * proud],
+          direction: td,
+          normal: [-td[0], -td[1], -td[2]],
+          spec,
+        };
+      }
+      const seated = seatAxisOnBone(host, rawOrigin, dir);
+      const proud = def.plateStyle === 'pedicle_rod' ? 0.004 : 0.0015;
+      origin = [seated[0] - dir[0] * proud, seated[1] - dir[1] * proud, seated[2] - dir[2] * proud];
     }
 
     return {
@@ -1237,41 +1458,39 @@ export function buildLockingPlateGroup(
     plateMesh.visible = false;
     const rodR = 0.00275; // 5.5 mm clinical spinal titanium rod
     const halfSpacingM = ((variant.widthMm ?? 34) / 1000) * 0.46;
-    for (const sideSign of [-1, 1]) {
-      const rodPts = spinePoints.map((p, idx) => {
-        const n = spineNormals[idx];
-        const tan = spineTangents[idx];
-        let bx = tan[1] * n[2] - tan[2] * n[1];
-        let by = tan[2] * n[0] - tan[0] * n[2];
-        let bz = tan[0] * n[1] - tan[1] * n[0];
-        const bLen = Math.hypot(bx, by, bz) || 1;
-        return new THREE.Vector3(
-          p[0] + (bx / bLen) * (sideSign * halfSpacingM),
-          p[1] + (by / bLen) * (sideSign * halfSpacingM),
-          p[2] + (bz / bLen) * (sideSign * halfSpacingM),
+    // The rods are DERIVED FROM THE SCREW HEADS: each rod runs through the heads on its side
+    // (sorted by height) and extends a little beyond the end heads, so rods and screws always connect.
+    const headPts = placement.holes.map((h) => new THREE.Vector3(h.origin[0], h.origin[1], h.origin[2]));
+    const midX = headPts.reduce((acc, p) => acc + p.x, 0) / Math.max(1, headPts.length);
+    const sideRods: THREE.Vector3[][] = [];
+    for (const side of [-1, 1]) {
+      const heads = headPts.filter((p) => (p.x - midX) * side > 0).sort((p, q) => p.z - q.z);
+      if (heads.length >= 2) {
+        const first = heads[0], last = heads[heads.length - 1];
+        const ext = 0.012;
+        const dirUp = new THREE.Vector3().subVectors(last, first).normalize();
+        const pts = [first.clone().addScaledVector(dirUp, -ext), ...heads, last.clone().addScaledVector(dirUp, ext)];
+        sideRods.push(pts);
+        const rodMesh = new THREE.Mesh(
+          new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 24, rodR, 14, false),
+          bodyMat,
         );
-      });
-      const rodCurve = new THREE.CatmullRomCurve3(rodPts);
-      const rodMesh = new THREE.Mesh(new THREE.TubeGeometry(rodCurve, 24, rodR, 14, false), bodyMat);
-      group.add(rodMesh);
+        group.add(rodMesh);
+      }
     }
-    // Transverse cross-link connector at midpoint
-    const midIdx = Math.floor(spinePoints.length / 2);
-    const mp = spinePoints[midIdx];
-    const mn = spineNormals[midIdx];
-    const mt = spineTangents[midIdx];
-    let mbx = mt[1] * mn[2] - mt[2] * mn[1];
-    let mby = mt[2] * mn[0] - mt[0] * mn[2];
-    let mbz = mt[0] * mn[1] - mt[1] * mn[0];
-    const mbLen = Math.hypot(mbx, mby, mbz) || 1;
-    const crossDir = new THREE.Vector3(mbx / mbLen, mby / mbLen, mbz / mbLen);
-    const crossBar = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0020, 0.0020, halfSpacingM * 2, 12),
-      collarMat,
-    );
-    crossBar.position.set(mp[0], mp[1], mp[2]);
-    crossBar.quaternion.setFromUnitVectors(upY, crossDir);
-    group.add(crossBar);
+    // Transverse cross-link joining the two rods at mid-height
+    if (sideRods.length === 2) {
+      const midOf = (pts: THREE.Vector3[]) => pts[Math.floor(pts.length / 2)];
+      const pa = midOf(sideRods[0]);
+      const pb = midOf(sideRods[1]);
+      const cd = new THREE.Vector3().subVectors(pb, pa);
+      const crossBar = new THREE.Mesh(new THREE.CylinderGeometry(0.0020, 0.0020, cd.length(), 12), collarMat);
+      crossBar.position.copy(pa).add(pb).multiplyScalar(0.5);
+      crossBar.quaternion.setFromUnitVectors(upY, cd.clone().normalize());
+      group.add(crossBar);
+    } else {
+      void halfSpacingM;
+    }
 
     // Polyaxial U-shaped tulip screw heads at each pedicle entry
     const tulipGeo = new THREE.CylinderGeometry(0.0056, 0.0046, 0.011, 16);
@@ -2782,6 +3001,8 @@ export function buildExternalFixatorGroup(
   clipPlanes: THREE.Plane[],
   fluoroscopyMode = false,
   seatingProgress = 1,
+  /** Optional calcaneal transfixion-pin line (from landmarks); anchors the delta frame to bone */
+  calcaneusPin: { centre: Vec3Tuple; axis: Vec3Tuple; halfWidthM: number } | null = null,
 ): THREE.Group {
   const group = new THREE.Group();
   group.name = `implant-exfix-${def.id}`;
@@ -2971,9 +3192,28 @@ export function buildExternalFixatorGroup(
         const calcMedial = distAnchor.clone().addScaledVector(sideVec, 0.056).addScaledVector(avgNormal, -0.022);
         const calcLateral = distAnchor.clone().addScaledVector(sideVec, -0.056).addScaledVector(avgNormal, -0.022);
 
-        addRodBetween(apexPt, calcMedial);
-        addRodBetween(apexPt, calcLateral);
-        addRodBetween(calcMedial, calcLateral, rodRadiusM * 0.72);
+        if (calcaneusPin) {
+          // Anchor the frame to the real calcaneus: a transfixion pin through the body, with the
+          // delta struts ending on the pin's two protruding ends.
+          const c = new THREE.Vector3(...calcaneusPin.centre);
+          const ax = new THREE.Vector3(...calcaneusPin.axis).normalize();
+          const reach = calcaneusPin.halfWidthM + 0.026;
+          const pinA = c.clone().addScaledVector(ax, reach);
+          const pinB = c.clone().addScaledVector(ax, -reach);
+          const pinMesh = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.0027, 0.0027, reach * 2, 12),
+            steelMat,
+          );
+          pinMesh.position.copy(c);
+          pinMesh.quaternion.setFromUnitVectors(upY, ax);
+          group.add(pinMesh);
+          addRodBetween(apexPt, pinA);
+          addRodBetween(apexPt, pinB);
+        } else {
+          addRodBetween(apexPt, calcMedial);
+          addRodBetween(apexPt, calcLateral);
+          addRodBetween(calcMedial, calcLateral, rodRadiusM * 0.72);
+        }
       } else if (def.exFixStyle === 'pelvic_anterior') {
         // Anterior pelvic supra-acetabular arch bar extending across midline toward contralateral wing
         const crossStart = last.clone().addScaledVector(avgNormal, 0.016);

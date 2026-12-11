@@ -610,7 +610,7 @@ export function FractureStudioView({
     setSelectedHoleId(null);
     setActiveProcedureId(null);
     setProcedurePlaying(false);
-    setFluoroscopyMode(false);
+    setFluoroscopyMode(Boolean(def)); // X-ray view by default when an implant is mounted
 
     if (def) {
       const created = createPlacedImplantInstance(def.id, {
@@ -840,7 +840,7 @@ export function FractureStudioView({
     if (!def) return null;
     const bone = boneGeometryMap.get(def.targetBoneId);
     if (!bone) return null;
-    const placement = solveImplantPlacement(bone, inst, def);
+    const placement = solveImplantPlacement(bone, inst, def, (id) => boneGeometryMap.get(id) ?? null);
     const hole = placement.holes.find((h) => h.holeId === selectedHoleId);
     const screw = inst.screws.find((s) => s.holeId === selectedHoleId);
     if (!hole || !screw) return null;
@@ -1450,6 +1450,7 @@ export function FractureStudioView({
       const plan = getFixationWorkflowForImplant(def);
       setWorkflowStepIndex(plan.steps.length - 1);
       setPlacedImplants((prev) => [...prev, created]);
+      setFluoroscopyMode(true); // X-ray view is the default once an implant is selected
       setSelectedImplantId(created.instanceId);
       setSelectedHoleId(null);
       setRightOpen(true);
@@ -2583,7 +2584,7 @@ export function FractureStudioView({
                             }`}
                           >
                             <Camera className="w-3 h-3 shrink-0" />
-                            C-Arm View
+                            X-Ray View
                           </span>
                           {activeFracture && (
                             <button
@@ -2658,7 +2659,7 @@ export function FractureStudioView({
                                 : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
                           }`}
                         >
-                          <span>C-Arm Fluoro</span>
+                          <span>X-Ray</span>
                           <span className="font-mono">{fluoroscopyMode ? 'ON' : 'OFF'}</span>
                         </button>
 
@@ -2775,41 +2776,6 @@ export function FractureStudioView({
                             <Scissors className="w-3 h-3 shrink-0" />
                             <span>Hide</span>
                           </button>
-                        </div>
-                      </div>
-
-                      {/* Display Mode */}
-                      <div className="space-y-1">
-                        <span
-                          className={`block text-[10px] font-semibold uppercase tracking-wider ${
-                            isDarkStage ? 'text-slate-400' : 'text-slate-500'
-                          }`}
-                        >
-                          View
-                        </span>
-                        <div
-                          className={`flex flex-col rounded-md border overflow-hidden divide-y ${
-                            isDarkStage
-                              ? 'border-slate-700 divide-slate-800'
-                              : 'border-slate-200 divide-slate-200'
-                          }`}
-                        >
-                          {(['normal', 'xray'] as DissectionDisplayMode[]).map((mode) => (
-                            <button
-                              key={mode}
-                              type="button"
-                              onClick={() => setDisplayMode(mode)}
-                              className={`px-2 py-1.5 text-[11px] font-medium capitalize text-left ${
-                                displayMode === mode
-                                  ? 'bg-sky-600 text-white'
-                                  : isDarkStage
-                                    ? 'bg-slate-900 text-slate-300 hover:bg-slate-800'
-                                    : 'bg-white text-slate-700 hover:bg-slate-100'
-                              }`}
-                            >
-                              {mode === 'xray' ? 'X-Ray' : mode}
-                            </button>
-                          ))}
                         </div>
                       </div>
 
@@ -3068,7 +3034,7 @@ export function FractureStudioView({
                   >
                     <div className="flex items-start justify-between">
                       <div className="bg-slate-950/90 border border-slate-700 rounded px-2 py-1 text-[11px] font-mono tabular-nums text-slate-200 leading-tight">
-                        <div className="font-semibold text-sky-400">C-ARM FLUORO</div>
+                        <div className="font-semibold text-sky-400">X-RAY</div>
                         <div className="text-[10px] text-slate-400 uppercase">
                           {activeCameraPreset ?? 'AP'} · 62 kVp · 1.8 mAs
                         </div>
@@ -3079,6 +3045,54 @@ export function FractureStudioView({
                     </div>
                   </div>
                 )}
+
+                {/* Step-wise implant fixation: previous / next step */}
+                {(() => {
+                  const stageImplant =
+                    placedImplants.find((i) => i.instanceId === selectedImplantId) ??
+                    placedImplants[0];
+                  const stageDef = stageImplant
+                    ? getImplantDefinitionById(stageImplant.definitionId)
+                    : null;
+                  if (!stageImplant || !stageDef) return null;
+                  const plan = getFixationWorkflowForImplant(stageDef);
+                  const lastIdx = plan.steps.length - 1;
+                  const idx = Math.max(0, Math.min(lastIdx, workflowStepIndex ?? lastIdx));
+                  const step = plan.steps[idx];
+                  return (
+                    <div
+                      data-testid="stage-step-nav"
+                      className="absolute left-3 bottom-16 z-20 flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white/95 shadow-md px-1.5 py-1 max-w-[70%]"
+                    >
+                      <button
+                        type="button"
+                        data-testid="stage-prev-step-btn"
+                        aria-label="Previous step"
+                        disabled={idx <= 0}
+                        onClick={() => handleSelectWorkflowStep(stageImplant.instanceId, idx - 1)}
+                        className="w-8 h-8 rounded-md border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-35 flex items-center justify-center text-slate-800"
+                      >
+                        <ChevronLeft className="w-4 h-4" />
+                      </button>
+                      <div className="min-w-0 px-1 text-[11px] leading-tight">
+                        <div className="font-mono tabular-nums text-sky-700 font-semibold">
+                          Step {idx + 1}/{plan.steps.length}
+                        </div>
+                        <div className="truncate text-slate-800 font-medium">{step.shortTitle}</div>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="stage-next-step-btn"
+                        aria-label="Next step"
+                        disabled={idx >= lastIdx}
+                        onClick={() => handleSelectWorkflowStep(stageImplant.instanceId, idx + 1)}
+                        className="w-8 h-8 rounded-md border border-sky-600 bg-sky-600 hover:bg-sky-700 disabled:opacity-35 flex items-center justify-center text-white"
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
+                  );
+                })()}
 
                 {/* Reopen Right Workbench Button */}
                 {!rightOpen && (
@@ -3774,6 +3788,7 @@ export function FractureStudioView({
                     onSaveCase={handleSaveFractureCase}
                     onLoadCase={handleLoadFractureCase}
                     onDeleteCase={handleDeleteFractureCase}
+                    onMountImplant={handleAddImplant}
                   />
                 )}
               </div>

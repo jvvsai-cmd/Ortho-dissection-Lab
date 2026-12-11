@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { computeCalcaneusLandmarks } from './anatomicalLandmarks';
 import type { RefObject } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -1690,7 +1691,7 @@ export function SurgicalDissectionViewer({
       const bone = getBoneData(def.targetBoneId);
       if (!bone) continue;
 
-      const solved = solveImplantPlacement(bone, inst, def);
+      const solved = solveImplantPlacement(bone, inst, def, getBoneData);
       const instGroup = new THREE.Group();
       instGroup.name = `implant-instance-${inst.instanceId}`;
       const targetStruct = pack.meta.structures.find((s) => s.id === def.targetBoneId);
@@ -1721,6 +1722,12 @@ export function SurgicalDissectionViewer({
             state.clipPlanes,
             fluoroscopyMode,
             inst.seatingProgress,
+            (() => {
+              if (def.exFixStyle !== 'delta_ankle') return null;
+              const calc = getBoneData('Calcaneus');
+              const lm = calc ? computeCalcaneusLandmarks(calc) : null;
+              return lm ? { centre: lm.pinCentre, axis: lm.pinAxis, halfWidthM: lm.boneHalfWidthM } : null;
+            })(),
           ),
         );
       } else if (def.family === 'prosthesis') {

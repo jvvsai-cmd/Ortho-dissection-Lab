@@ -40,7 +40,7 @@ export default defineConfig(() => {
             if (id.includes('node_modules/three')) return 'three-vendor';
             if (id.includes('/bodybook/implantCatalog')) return 'implant-catalog';
             if (id.includes('/bodybook/fractureCatalog')) return 'fracture-catalog';
-            if (id.includes('/dissection/approaches') || id.includes('/components/OperativeBookView')) {
+            if (id.includes('/dissection/approaches')) {
               return 'operative-textbook';
             }
             return undefined;

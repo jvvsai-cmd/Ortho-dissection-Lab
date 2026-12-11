@@ -14,8 +14,9 @@ import {
   Unlock,
   X,
 } from 'lucide-react';
+import { ImplantProductVisual } from './ImplantProductVisual';
 import {
-  REDUCTION_MANEUVER_PRESETS,
+  getRecommendedImplantsForFracture,
   ZERO_FRAGMENT_DELTA,
   computeEffectiveFragmentDelta,
   evaluateReductionTelemetry,
@@ -74,6 +75,7 @@ interface FractureWorkbenchPanelProps {
   onSaveCase: (name: string) => void;
   onLoadCase: (saved: SavedFractureCase) => void;
   onDeleteCase: (id: string) => void;
+  onMountImplant?: (definitionId: string) => void;
 }
 
 const TRANSLATION_AXES: {
@@ -133,6 +135,7 @@ export function FractureWorkbenchPanel({
   onToggleTintFragments,
   onToggleGhostSoftTissue,
   onSelectRadiographicView,
+  onMountImplant,
   onOpenRecommendedApproach,
   onSaveCase,
   onLoadCase,
@@ -231,9 +234,6 @@ export function FractureWorkbenchPanel({
     activeFracture.articular,
   );
   const telemetryById = new Map(telemetry.perFragment.map((p) => [p.id, p]));
-  const activeDemoPreset = activeDemoId
-    ? REDUCTION_MANEUVER_PRESETS.find((p) => p.id === activeDemoId) ?? null
-    : null;
 
   const activeFragMeta =
     allFragments.find((f) => f.id === selectedFragmentId) ??
@@ -261,6 +261,11 @@ export function FractureWorkbenchPanel({
       : telemetry.status === 'Acceptable'
         ? 'text-amber-700'
         : 'text-red-700';
+
+  const recommendedImplants = getRecommendedImplantsForFracture(
+    activeFracture.id,
+    activeFracture.regionId,
+  );
 
   const handleSaveSubmit = () => {
     const trimmed = caseName.trim() || `${activeFracture.shortName} (${reductionPct}%)`;
@@ -315,6 +320,34 @@ export function FractureWorkbenchPanel({
           ))}
         </div>
       </div>
+
+      {/* Relevant implants (2D illustrations) for this fracture */}
+      {recommendedImplants.length > 0 && (
+        <div data-testid="fracture-recommended-implants" className="space-y-1.5">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+            Implants for this fracture
+          </span>
+          <div className="grid grid-cols-2 gap-1.5">
+            {recommendedImplants.map((def) => (
+              <button
+                key={def.id}
+                type="button"
+                data-testid={`fracture-implant-${def.id}`}
+                onClick={() => onMountImplant?.(def.id)}
+                title={`Place ${def.name} on the bone`}
+                className="rounded-md border border-slate-200 bg-white hover:border-sky-400 hover:shadow-sm overflow-hidden text-left transition-colors"
+              >
+                <div className="h-16 bg-white">
+                  <ImplantProductVisual def={def} mode="render2d" />
+                </div>
+                <div className="px-1.5 py-1 text-[10px] font-medium text-slate-800 leading-tight border-t border-slate-100 truncate">
+                  {def.name}
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Live Tabular Alignment Telemetry */}
       <div
@@ -492,101 +525,6 @@ export function FractureWorkbenchPanel({
           >
             Anatomic Reduced
           </button>
-        </div>
-
-        {/* Predefined Staged Reduction Demonstrations */}
-        <div
-          data-testid="reduction-demo-controls"
-          className="pt-2 border-t border-sky-200/70 space-y-1.5"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-600">
-              Reduction Demonstrations
-            </span>
-            {activeDemoId && (
-              <button
-                type="button"
-                data-testid="play-reduction-demo-btn"
-                disabled={reductionLocked}
-                onClick={onToggleDemoPlay}
-                className="text-[11px] font-medium text-sky-700 hover:text-sky-900 flex items-center gap-1 whitespace-nowrap disabled:opacity-45"
-              >
-                {demoPlaying ? (
-                  <>
-                    <Pause className="w-3 h-3" />
-                    Pause
-                  </>
-                ) : (
-                  <>
-                    <Play className="w-3 h-3" />
-                    {reductionPct >= 99 ? 'Replay' : 'Resume'}
-                  </>
-                )}
-              </button>
-            )}
-          </div>
-          <div className="grid grid-cols-3 gap-1">
-            {REDUCTION_MANEUVER_PRESETS.map((preset) => {
-              const isSelected = activeDemoId === preset.id;
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  data-testid={`demo-${preset.id}`}
-                  disabled={reductionLocked}
-                  title={preset.name}
-                  onClick={() => onStartReductionDemo(preset.id)}
-                  className={`px-1.5 py-1 rounded border text-[10px] font-medium transition-colors whitespace-nowrap truncate disabled:opacity-45 disabled:cursor-not-allowed ${
-                    isSelected
-                      ? 'bg-sky-700 text-white border-sky-700'
-                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                  }`}
-                >
-                  {preset.shortName}
-                </button>
-              );
-            })}
-          </div>
-          {activeDemoId && activeDemoPreset && demoPhaseLabel && (
-            <div
-              data-testid="reduction-demo-phase"
-              className="text-[11px] bg-white border border-sky-200 rounded px-2 py-1.5 space-y-1.5"
-            >
-              <div className="grid grid-cols-3 gap-1">
-                {activeDemoPreset.phases.map((ph, idx) => {
-                  const targetT = ph.endT;
-                  const isCurrent =
-                    demoProgress >= ph.startT &&
-                    (demoProgress <= ph.endT || idx === activeDemoPreset.phases.length - 1);
-                  const isDone = demoProgress > ph.endT;
-                  return (
-                    <button
-                      key={ph.label}
-                      type="button"
-                      data-testid={`demo-phase-step-${idx}`}
-                      disabled={reductionLocked}
-                      onClick={() => onJumpReductionDemoPhase(activeDemoId, targetT)}
-                      className={`px-1.5 py-0.5 rounded border text-[10px] font-medium whitespace-nowrap truncate transition-colors disabled:opacity-45 ${
-                        isCurrent
-                          ? 'border-sky-600 bg-sky-600 text-white'
-                          : isDone
-                            ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                            : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
-                      }`}
-                    >
-                      Phase {idx + 1}
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="space-y-0.5">
-                <div className="font-semibold text-sky-900">{demoPhaseLabel}</div>
-                {demoPhaseDetail && (
-                  <div className="text-[10px] text-slate-600 leading-snug">{demoPhaseDetail}</div>
-                )}
-              </div>
-            </div>
-          )}
         </div>
 
         {/* Visual Overlay Toggles */}

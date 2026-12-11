@@ -10,7 +10,6 @@ interface TopBarProps {
 
 const NAV_ITEMS: { id: AppSection; label: string }[] = [
   { id: 'dissection', label: '3D Dissection' },
-  { id: 'operative', label: 'Operative Book' },
   { id: 'studio', label: 'Fracture Studio' },
   { id: 'catalog', label: 'Implants' },
 ];

@@ -76,7 +76,6 @@ interface DissectionLabViewProps {
   initialApproachId?: string | null;
   initialStageIndex?: number;
   navigationSeq?: number;
-  onOpenOperativeBook?: (regionId: DissectionRegionId, approachId: string | null) => void;
   canvasRef: RefObject<HTMLCanvasElement | null>;
 }
 

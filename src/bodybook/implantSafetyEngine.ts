@@ -7,6 +7,8 @@
  * 100% deterministic and unit-testable in headless Node (`node:test`).
  */
 
+import { getBoneVolume } from './boneVolume';
+import { computeVertebraLandmarks } from './anatomicalLandmarks';
 import type { LoadedZAnatomyNvOverlay } from './types';
 import {
   applyPolyaxialOffsets,
@@ -667,7 +669,7 @@ export function evaluateConstructSafety(params: {
     const bone = bonesById.get(def.targetBoneId);
     if (!bone) continue;
 
-    const solved = solvedPlacements?.get(inst.instanceId) ?? solveImplantPlacement(bone, inst, def);
+    const solved = solvedPlacements?.get(inst.instanceId) ?? solveImplantPlacement(bone, inst, def, (id) => bonesById.get(id) ?? null);
     const reportsStartIdx = reports.length;
 
     if (def.family === 'im_nail' && solved.spinePoints.length >= 2) {
@@ -870,7 +872,38 @@ export function evaluateConstructSafety(params: {
       });
     }
 
-    fitAudits.push(evaluateImplantFit(inst, bone, solved, reports.slice(reportsStartIdx)));
+    const fit = evaluateImplantFit(inst, bone, solved, reports.slice(reportsStartIdx));
+    // Spine pedicle screws: verify each screw path really lies inside a vertebra (filled bone
+    // volume, not ray hits). Anything not verified is surfaced instead of being drawn as "fine".
+    if (def.plateStyle === 'pedicle_rod') {
+      const hosts = [bone, ...(def.articularNeighborBoneIds ?? []).map((id) => bonesById.get(id)).filter((b): b is typeof bone => !!b)];
+      let bad = 0;
+      for (const h of solved.holes) {
+        const lenM = (h.spec.defaultLengthMm ?? 45) / 1000;
+        const a: Vec3Tuple = [h.origin[0] + h.direction[0] * 0.008, h.origin[1] + h.direction[1] * 0.008, h.origin[2] + h.direction[2] * 0.008];
+        const t: Vec3Tuple = [h.origin[0] + h.direction[0] * (0.004 + lenM), h.origin[1] + h.direction[1] * (0.004 + lenM), h.origin[2] + h.direction[2] * (0.004 + lenM)];
+        // Fast path: the screw is exactly a baked, contained pedicle trajectory (no volume build).
+        const entry: Vec3Tuple = [h.origin[0] + h.direction[0] * 0.004, h.origin[1] + h.direction[1] * 0.004, h.origin[2] + h.direction[2] * 0.004];
+        const matchesBaked = hosts.some((hb) =>
+          computeVertebraLandmarks(hb)?.trajectories.some(
+            (tr) =>
+              tr.minClearanceM >= 0.003 &&
+              Math.hypot(tr.entry[0] - entry[0], tr.entry[1] - entry[1], tr.entry[2] - entry[2]) < 0.0015 &&
+              tr.dir[0] * h.direction[0] + tr.dir[1] * h.direction[1] + tr.dir[2] * h.direction[2] > 0.998,
+          ),
+        );
+        // Otherwise (screw moved by hand): measure it in the filled bone volume.
+        const ok = matchesBaked || hosts.some((hb) => getBoneVolume(hb).samplePath(a, t, 0.001).insideFraction >= 0.9);
+        if (!ok) bad++;
+      }
+      if (bad > 0) {
+        fit.fitStatus = 'elevated';
+        fit.fitMessage = `${bad} of ${solved.holes.length} pedicle screws could not be verified inside a vertebra — adjust manually before relying on this construct.`;
+      } else {
+        fit.fitMessage = `All ${solved.holes.length} pedicle screws verified inside bone (geometry check, not clinical).`;
+      }
+    }
+    fitAudits.push(fit);
   }
 
   // Pass 2: Hardware-to-hardware collision detection (screw-vs-screw & screw-vs-IM nail)

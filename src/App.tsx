@@ -11,9 +11,6 @@ const FractureStudioView = lazy(() =>
 const ImplantCatalogView = lazy(() =>
   import('./components/ImplantCatalogView').then((m) => ({ default: m.ImplantCatalogView })),
 );
-const OperativeBookView = lazy(() =>
-  import('./components/OperativeBookView').then((m) => ({ default: m.OperativeBookView })),
-);
 
 export default function App() {
   const [activeSection, setActiveSection] = useState<AppSection>('dissection');
@@ -96,7 +93,7 @@ export default function App() {
         activeSection={activeSection}
         onSelectSection={setActiveSection}
         onExportPng={handleExportPng}
-        exportDisabled={activeSection === 'operative' || activeSection === 'catalog'}
+        exportDisabled={activeSection === 'catalog'}
       />
 
       <Suspense
@@ -126,32 +123,7 @@ export default function App() {
             initialApproachId={dissectionLink.approachId}
             initialStageIndex={dissectionLink.stageIndex}
             navigationSeq={dissectionLink.seq}
-            onOpenOperativeBook={(regionId, approachId) => {
-              setDissectionLink((prev) => ({
-                regionId,
-                approachId,
-                stageIndex: 0,
-                seq: prev.seq + 1,
-              }));
-              setActiveSection('operative');
-            }}
             canvasRef={dissectionCanvasRef}
-          />
-        )}
-
-        {activeSection === 'operative' && (
-          <OperativeBookView
-            initialRegionId={dissectionLink.regionId}
-            initialApproachId={dissectionLink.approachId}
-            onOpenIn3DDissection={(regionId, approachId, stageIndex = 0) => {
-              setDissectionLink((prev) => ({
-                regionId,
-                approachId,
-                stageIndex,
-                seq: prev.seq + 1,
-              }));
-              setActiveSection('dissection');
-            }}
           />
         )}
       </Suspense>

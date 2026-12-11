@@ -607,30 +607,6 @@ export function ImplantWorkbenchPanel({
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 gap-1">
-                {activeWorkflowPlan.steps.map((step, idx) => {
-                  const isCurrent = idx === activeWorkflowIdx;
-                  const isDone = idx < activeWorkflowIdx;
-                  return (
-                    <button
-                      key={step.id}
-                      type="button"
-                      data-testid={`workflow-step-${idx}`}
-                      aria-pressed={isCurrent}
-                      onClick={() => onSelectWorkflowStep(activeImplant.instanceId, idx)}
-                      className={`px-2 py-1 rounded border text-left text-[10px] font-medium transition-colors truncate ${
-                        isCurrent
-                          ? 'border-sky-600 bg-sky-600 text-white'
-                          : isDone
-                            ? 'border-sky-200 bg-white text-sky-900 hover:bg-sky-100/60'
-                            : 'border-slate-200 bg-white/80 text-slate-600 hover:bg-white'
-                      }`}
-                    >
-                      {step.stepNumber}. {step.shortTitle}
-                    </button>
-                  );
-                })}
-              </div>
 
               <div className="bg-white rounded border border-sky-100 px-2 py-1.5 space-y-1">
                 <div className="text-[11px] font-semibold text-slate-900 leading-tight">
@@ -639,36 +615,6 @@ export function ImplantWorkbenchPanel({
                 <p className="text-[10px] text-slate-600 leading-snug">
                   {activeWorkflowStep.instruction}
                 </p>
-              </div>
-
-              <div className="flex items-center justify-between gap-1.5">
-                <button
-                  type="button"
-                  data-testid="workflow-prev-step-btn"
-                  disabled={activeWorkflowIdx <= 0}
-                  onClick={() =>
-                    onSelectWorkflowStep(activeImplant.instanceId, Math.max(0, activeWorkflowIdx - 1))
-                  }
-                  className="flex-1 px-2 py-1 rounded border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-[11px] font-medium text-slate-700 flex items-center justify-center gap-1"
-                >
-                  <ChevronLeft className="w-3 h-3" />
-                  Prev
-                </button>
-                <button
-                  type="button"
-                  data-testid="workflow-next-step-btn"
-                  disabled={activeWorkflowIdx >= activeWorkflowPlan.steps.length - 1}
-                  onClick={() =>
-                    onSelectWorkflowStep(
-                      activeImplant.instanceId,
-                      Math.min(activeWorkflowPlan.steps.length - 1, activeWorkflowIdx + 1),
-                    )
-                  }
-                  className="flex-1 px-2 py-1 rounded border border-sky-600 bg-sky-600 hover:bg-sky-700 disabled:opacity-40 text-[11px] font-medium text-white flex items-center justify-center gap-1"
-                >
-                  Next Step
-                  <ChevronRight className="w-3 h-3" />
-                </button>
               </div>
             </div>
           )}

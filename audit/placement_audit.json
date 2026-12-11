@@ -1,0 +1,1533 @@
+[
+ {
+  "id": "imp-dt-am-lcp",
+  "name": "Anteromedial Distal Tibia 3.5 mm LCP",
+  "family": "locking_plate",
+  "region": "ankle",
+  "bone": "Tibia",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "spinePts": 16,
+   "gapMedianMm": 1.4,
+   "gapMaxMm": 1.6,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 0,
+   "holes": 8,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 2.2,
+   "holeEntryMaxMm": 3.7,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-dt-al-lcp",
+  "name": "Anterolateral Distal Tibia 3.5 mm LCP",
+  "family": "locking_plate",
+  "region": "ankle",
+  "bone": "Tibia",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "spinePts": 16,
+   "gapMedianMm": 1.4,
+   "gapMaxMm": 2.3,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 6,
+   "holes": 6,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.7,
+   "holeEntryMaxMm": 2.1,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-df-lat-lcp",
+  "name": "Lateral Distal Fibula 3.5 mm Locking Plate",
+  "family": "locking_plate",
+  "region": "ankle",
+  "bone": "Fibula",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "spinePts": 16,
+   "gapMedianMm": 1.2,
+   "gapMaxMm": 1.3,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 0,
+   "holes": 5,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.2,
+   "holeEntryMaxMm": 1.4,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-tib-im-nail",
+  "name": "Cannulated Tibial Intramedullary Nail",
+  "family": "im_nail",
+  "region": "ankle",
+  "bone": "Tibia",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "note": "nail/stem canal position not measurable yet (bone meshes are not watertight; needs canal model)",
+   "holes": 5,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.8,
+   "holeEntryMaxMm": 1.8,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-dt-kwires",
+  "name": "Provisional Articular Reduction K-Wires",
+  "family": "k_wire",
+  "region": "ankle",
+  "bone": "Tibia",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "holes": 2,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 0.8,
+   "holeEntryMaxMm": 0.8,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-dt-lag-screw",
+  "name": "4.0 mm Interfragmentary Cancellous Lag Screw",
+  "family": "screw",
+  "region": "ankle",
+  "bone": "Tibia",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "holes": 1,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 0.8,
+   "holeEntryMaxMm": 0.8,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-dt-prosthesis",
+  "name": "Modular Tibial Plafond Tray & Stem (Prosthesis)",
+  "family": "prosthesis",
+  "region": "ankle",
+  "bone": "Tibia",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "note": "nail/stem canal position not measurable yet (bone meshes are not watertight; needs canal model)"
+  }
+ },
+ {
+  "id": "imp-hip-pfna",
+  "name": "PFNA Cephalomedullary Nail & Helical Blade",
+  "family": "im_nail",
+  "region": "hip",
+  "bone": "Femur",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "note": "nail/stem canal position not measurable yet (bone meshes are not watertight; needs canal model)",
+   "holes": 3,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.8,
+   "holeEntryMaxMm": 1.8,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-hip-dhs",
+  "name": "135° Dynamic Hip Screw (DHS) & Side Plate",
+  "family": "locking_plate",
+  "region": "hip",
+  "bone": "Femur",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "spinePts": 16,
+   "gapMedianMm": 2.5,
+   "gapMaxMm": 2.8,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 0,
+   "holes": 5,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 3.1,
+   "holeEntryMaxMm": 3.7,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-hip-cannulated",
+  "name": "7.3 mm Inverted-Triangle Cannulated Hip Screws",
+  "family": "screw",
+  "region": "hip",
+  "bone": "Femur",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "holes": 3,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 0.8,
+   "holeEntryMaxMm": 0.8,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-hip-tha",
+  "name": "Primary Total Hip Arthroplasty (THA) Construct",
+  "family": "prosthesis",
+  "region": "hip",
+  "bone": "Femur",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "note": "nail/stem canal position not measurable yet (bone meshes are not watertight; needs canal model)"
+  }
+ },
+ {
+  "id": "imp-knee-df-liss",
+  "name": "Distal Femur Lateral Locking Plate (LISS / DF-LCP)",
+  "family": "locking_plate",
+  "region": "knee",
+  "bone": "Femur",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "spinePts": 16,
+   "gapMedianMm": 2.1,
+   "gapMaxMm": 2.5,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 0,
+   "holes": 7,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 2.2,
+   "holeEntryMaxMm": 3.8,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-knee-tp-lat",
+  "name": "Proximal Lateral Tibial Raft Locking Plate",
+  "family": "locking_plate",
+  "region": "knee",
+  "bone": "Tibia",
+  "side": "right",
+  "status": "flagged",
+  "flags": [
+   "SUNK: 75% of plate beneath bone surface"
+  ],
+  "m": {
+   "spinePts": 16,
+   "gapMedianMm": 1.4,
+   "gapMaxMm": 2.2,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 75,
+   "holes": 7,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 3.4,
+   "holeEntryMaxMm": 5.3,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-knee-retro-nail",
+  "name": "Retrograde Femoral Intramedullary Nail",
+  "family": "im_nail",
+  "region": "knee",
+  "bone": "Femur",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "note": "nail/stem canal position not measurable yet (bone meshes are not watertight; needs canal model)",
+   "holes": 4,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.8,
+   "holeEntryMaxMm": 1.8,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-knee-tka",
+  "name": "Total Knee Arthroplasty (TKA) Prosthesis",
+  "family": "prosthesis",
+  "region": "knee",
+  "bone": "Tibia",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "note": "nail/stem canal position not measurable yet (bone meshes are not watertight; needs canal model)"
+  }
+ },
+ {
+  "id": "imp-foot-calc-plate",
+  "name": "Lateral Calcaneal Perimeter Locking Plate",
+  "family": "locking_plate",
+  "region": "foot",
+  "bone": "Calcaneus",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "spinePts": 14,
+   "gapMedianMm": 1.4,
+   "gapMaxMm": 1.4,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 0,
+   "holes": 6,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.9,
+   "holeEntryMaxMm": 5.1,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-foot-lisfranc",
+  "name": "Lisfranc Transarticular Bridge Screws",
+  "family": "screw",
+  "region": "foot",
+  "bone": "Second metatarsal bone",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "holes": 2,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 0.8,
+   "holeEntryMaxMm": 0.8,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-foot-jones",
+  "name": "5th Metatarsal Jones Intramedullary Screw",
+  "family": "screw",
+  "region": "foot",
+  "bone": "Fifth metatarsal bone",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "note": "nail/stem canal position not measurable yet (bone meshes are not watertight; needs canal model)",
+   "holes": 1,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 0.8,
+   "holeEntryMaxMm": 0.8,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-sh-philos-lcp",
+  "name": "Proximal Humerus PHILOS 3.5 mm LCP",
+  "family": "locking_plate",
+  "region": "shoulder",
+  "bone": "Humerus",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "spinePts": 16,
+   "gapMedianMm": 1.6,
+   "gapMaxMm": 1.6,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 0,
+   "holes": 6,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.7,
+   "holeEntryMaxMm": 2.7,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-sh-philos-lcp",
+  "name": "Proximal Humerus PHILOS 3.5 mm LCP",
+  "family": "locking_plate",
+  "region": "shoulder",
+  "bone": "Humerus",
+  "side": "left",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "spinePts": 16,
+   "gapMedianMm": 1.6,
+   "gapMaxMm": 1.6,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 0,
+   "holes": 6,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.6,
+   "holeEntryMaxMm": 2.4,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-sh-clavicle-lcp",
+  "name": "Superior Anatomic Clavicle S-Plate 3.5 mm",
+  "family": "locking_plate",
+  "region": "shoulder",
+  "bone": "Clavicle",
+  "side": "right",
+  "status": "flagged",
+  "flags": [
+   "SUNK: 14% of plate beneath bone surface"
+  ],
+  "m": {
+   "spinePts": 14,
+   "gapMedianMm": 1.7,
+   "gapMaxMm": 1.7,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 14,
+   "holes": 6,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.7,
+   "holeEntryMaxMm": 2.2,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-sh-clavicle-lcp",
+  "name": "Superior Anatomic Clavicle S-Plate 3.5 mm",
+  "family": "locking_plate",
+  "region": "shoulder",
+  "bone": "Clavicle",
+  "side": "left",
+  "status": "flagged",
+  "flags": [
+   "SUNK: 14% of plate beneath bone surface"
+  ],
+  "m": {
+   "spinePts": 14,
+   "gapMedianMm": 1.7,
+   "gapMaxMm": 1.7,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 14,
+   "holes": 6,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.7,
+   "holeEntryMaxMm": 1.8,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-sh-clavicle-hook",
+  "name": "Distal Clavicle Hook Plate 3.5 mm",
+  "family": "locking_plate",
+  "region": "shoulder",
+  "bone": "Clavicle",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "spinePts": 14,
+   "gapMedianMm": 1.7,
+   "gapMaxMm": 1.8,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 0,
+   "holes": 4,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 2.3,
+   "holeEntryMaxMm": 3.2,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-sh-clavicle-hook",
+  "name": "Distal Clavicle Hook Plate 3.5 mm",
+  "family": "locking_plate",
+  "region": "shoulder",
+  "bone": "Clavicle",
+  "side": "left",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "spinePts": 14,
+   "gapMedianMm": 1.7,
+   "gapMaxMm": 1.8,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 0,
+   "holes": 4,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 2,
+   "holeEntryMaxMm": 3.7,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-sh-humeral-im-nail",
+  "name": "Antegrade Humeral Intramedullary Nail",
+  "family": "im_nail",
+  "region": "shoulder",
+  "bone": "Humerus",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "note": "nail/stem canal position not measurable yet (bone meshes are not watertight; needs canal model)",
+   "holes": 4,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.8,
+   "holeEntryMaxMm": 1.8,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-sh-humeral-im-nail",
+  "name": "Antegrade Humeral Intramedullary Nail",
+  "family": "im_nail",
+  "region": "shoulder",
+  "bone": "Humerus",
+  "side": "left",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "note": "nail/stem canal position not measurable yet (bone meshes are not watertight; needs canal model)",
+   "holes": 4,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.8,
+   "holeEntryMaxMm": 1.8,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-sh-hemi-prosthesis",
+  "name": "Proximal Humerus Fracture Hemiarthroplasty",
+  "family": "prosthesis",
+  "region": "shoulder",
+  "bone": "Humerus",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "note": "nail/stem canal position not measurable yet (bone meshes are not watertight; needs canal model)"
+  }
+ },
+ {
+  "id": "imp-el-dh-medial-lcp",
+  "name": "Distal Humerus Medial Column LCP 3.5 mm",
+  "family": "locking_plate",
+  "region": "elbow",
+  "bone": "Humerus",
+  "side": "right",
+  "status": "flagged",
+  "flags": [
+   "SUNK: 81% of plate beneath bone surface"
+  ],
+  "m": {
+   "spinePts": 16,
+   "gapMedianMm": 0.5,
+   "gapMaxMm": 0.7,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 81,
+   "holes": 5,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.8,
+   "holeEntryMaxMm": 27.5,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-el-dh-medial-lcp",
+  "name": "Distal Humerus Medial Column LCP 3.5 mm",
+  "family": "locking_plate",
+  "region": "elbow",
+  "bone": "Humerus",
+  "side": "left",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "spinePts": 16,
+   "gapMedianMm": 1.4,
+   "gapMaxMm": 1.8,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 0,
+   "holes": 5,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.4,
+   "holeEntryMaxMm": 1.8,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-el-dh-lateral-lcp",
+  "name": "Distal Humerus Posterolateral Column LCP",
+  "family": "locking_plate",
+  "region": "elbow",
+  "bone": "Humerus",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "spinePts": 16,
+   "gapMedianMm": 1.3,
+   "gapMaxMm": 1.6,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 0,
+   "holes": 4,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1,
+   "holeEntryMaxMm": 1.1,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-el-dh-lateral-lcp",
+  "name": "Distal Humerus Posterolateral Column LCP",
+  "family": "locking_plate",
+  "region": "elbow",
+  "bone": "Humerus",
+  "side": "left",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "spinePts": 16,
+   "gapMedianMm": 1.2,
+   "gapMaxMm": 1.7,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 6,
+   "holes": 4,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1,
+   "holeEntryMaxMm": 1.4,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-el-olecranon-lcp",
+  "name": "Proximal Ulna / Olecranon Locking Plate",
+  "family": "locking_plate",
+  "region": "elbow",
+  "bone": "Ulna",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "spinePts": 16,
+   "gapMedianMm": 1.5,
+   "gapMaxMm": 2.3,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 0,
+   "holes": 4,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.5,
+   "holeEntryMaxMm": 1.6,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-el-olecranon-lcp",
+  "name": "Proximal Ulna / Olecranon Locking Plate",
+  "family": "locking_plate",
+  "region": "elbow",
+  "bone": "Ulna",
+  "side": "left",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "spinePts": 16,
+   "gapMedianMm": 1.5,
+   "gapMaxMm": 2.3,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 0,
+   "holes": 4,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.5,
+   "holeEntryMaxMm": 1.6,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-el-radial-head-prosthesis",
+  "name": "Modular Radial Head Prosthesis",
+  "family": "prosthesis",
+  "region": "elbow",
+  "bone": "Radius",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "note": "nail/stem canal position not measurable yet (bone meshes are not watertight; needs canal model)"
+  }
+ },
+ {
+  "id": "imp-el-olecranon-tbw",
+  "name": "Olecranon Tension Band K-Wire Construct",
+  "family": "k_wire",
+  "region": "elbow",
+  "bone": "Ulna",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "holes": 2,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 0.8,
+   "holeEntryMaxMm": 0.8,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-wr-volar-lcp",
+  "name": "Distal Radius Volar Variable-Angle LCP 2.4 mm",
+  "family": "locking_plate",
+  "region": "wrist",
+  "bone": "Radius",
+  "side": "right",
+  "status": "flagged",
+  "flags": [
+   "SUNK: 56% of plate beneath bone surface"
+  ],
+  "m": {
+   "spinePts": 16,
+   "gapMedianMm": 0.8,
+   "gapMaxMm": 1.1,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 56,
+   "holes": 6,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 0.7,
+   "holeEntryMaxMm": 1.2,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-wr-volar-lcp",
+  "name": "Distal Radius Volar Variable-Angle LCP 2.4 mm",
+  "family": "locking_plate",
+  "region": "wrist",
+  "bone": "Radius",
+  "side": "left",
+  "status": "flagged",
+  "flags": [
+   "SUNK: 56% of plate beneath bone surface"
+  ],
+  "m": {
+   "spinePts": 16,
+   "gapMedianMm": 0.8,
+   "gapMaxMm": 1.1,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 56,
+   "holes": 6,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 0.2,
+   "holeEntryMaxMm": 2.4,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-wr-dorsal-bridge",
+  "name": "Distal Radius Dorsal Column Buttress LCP 2.4 mm",
+  "family": "locking_plate",
+  "region": "wrist",
+  "bone": "Radius",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "spinePts": 16,
+   "gapMedianMm": 1.1,
+   "gapMaxMm": 1.1,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 0,
+   "holes": 4,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.8,
+   "holeEntryMaxMm": 2.6,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-wr-dorsal-bridge",
+  "name": "Distal Radius Dorsal Column Buttress LCP 2.4 mm",
+  "family": "locking_plate",
+  "region": "wrist",
+  "bone": "Radius",
+  "side": "left",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "spinePts": 16,
+   "gapMedianMm": 1.1,
+   "gapMaxMm": 1.1,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 0,
+   "holes": 4,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.8,
+   "holeEntryMaxMm": 2.6,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-wr-radius-dcp",
+  "name": "Radial Shaft 3.5 mm LC-DCP Compression Plate",
+  "family": "locking_plate",
+  "region": "wrist",
+  "bone": "Radius",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "spinePts": 16,
+   "gapMedianMm": 1.7,
+   "gapMaxMm": 1.9,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 0,
+   "holes": 4,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.8,
+   "holeEntryMaxMm": 1.9,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-wr-ulna-dcp",
+  "name": "Ulnar Shaft 3.5 mm LC-DCP Compression Plate",
+  "family": "locking_plate",
+  "region": "wrist",
+  "bone": "Ulna",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "spinePts": 16,
+   "gapMedianMm": 1.6,
+   "gapMaxMm": 2,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 0,
+   "holes": 4,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.9,
+   "holeEntryMaxMm": 1.9,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-wr-styloid-kwires",
+  "name": "Radial Styloid Percutaneous K-Wires",
+  "family": "k_wire",
+  "region": "wrist",
+  "bone": "Radius",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "holes": 2,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 0.8,
+   "holeEntryMaxMm": 0.8,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-hd-scaphoid-hcs",
+  "name": "Scaphoid 3.0 mm Headless Compression Screw",
+  "family": "screw",
+  "region": "hand",
+  "bone": "Scaphoid bone",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "holes": 1,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 0.8,
+   "holeEntryMaxMm": 0.8,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-hd-1mc-tplate",
+  "name": "1st Metacarpal Base / Rolando 2.0 mm T-Plate",
+  "family": "locking_plate",
+  "region": "hand",
+  "bone": "First metacarpal bone",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "spinePts": 16,
+   "gapMedianMm": 0.8,
+   "gapMaxMm": 0.8,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 0,
+   "holes": 4,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 0.9,
+   "holeEntryMaxMm": 1,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-hd-1mc-tplate",
+  "name": "1st Metacarpal Base / Rolando 2.0 mm T-Plate",
+  "family": "locking_plate",
+  "region": "hand",
+  "bone": "First metacarpal bone",
+  "side": "left",
+  "status": "flagged",
+  "flags": [
+   "SUNK: 19% of plate beneath bone surface"
+  ],
+  "m": {
+   "spinePts": 16,
+   "gapMedianMm": 0.7,
+   "gapMaxMm": 0.9,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 19,
+   "holes": 4,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1,
+   "holeEntryMaxMm": 2.8,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-hd-5mc-mini-lcp",
+  "name": "5th Metacarpal Neck / Shaft 2.0 mm Mini-LCP",
+  "family": "locking_plate",
+  "region": "hand",
+  "bone": "Fifth metacarpal bone",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "spinePts": 16,
+   "gapMedianMm": 0.8,
+   "gapMaxMm": 0.9,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 0,
+   "holes": 4,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 0.8,
+   "holeEntryMaxMm": 1,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-hd-5mc-mini-lcp",
+  "name": "5th Metacarpal Neck / Shaft 2.0 mm Mini-LCP",
+  "family": "locking_plate",
+  "region": "hand",
+  "bone": "Fifth metacarpal bone",
+  "side": "left",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "spinePts": 16,
+   "gapMedianMm": 0.8,
+   "gapMaxMm": 1.3,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 0,
+   "holes": 4,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1,
+   "holeEntryMaxMm": 1.5,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-hd-phalanx-kwires",
+  "name": "Bennett / Phalangeal Percutaneous K-Wires",
+  "family": "k_wire",
+  "region": "hand",
+  "bone": "First metacarpal bone",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "holes": 2,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 0.8,
+   "holeEntryMaxMm": 0.8,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-sp-tl-pedicle-rod",
+  "name": "Thoracolumbar T12–L2 Pedicle Screw & Rod System",
+  "family": "locking_plate",
+  "region": "spine",
+  "bone": "Vertebra L1",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "note": "pedicle rod judged by screw entry (centreline gap not meaningful)",
+   "holes": 4,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 5.1,
+   "holeEntryMaxMm": 8.9,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-sp-lumbar-pedicle-rod",
+  "name": "Lumbar L3–L5 Posterior Pedicle Screw-Rod",
+  "family": "locking_plate",
+  "region": "spine",
+  "bone": "Vertebra L4",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "note": "pedicle rod judged by screw entry (centreline gap not meaningful)",
+   "holes": 4,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 5.4,
+   "holeEntryMaxMm": 7.1,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-sp-cervical-acdf",
+  "name": "Anterior Cervical Locking Plate & PEEK Cage",
+  "family": "locking_plate",
+  "region": "spine",
+  "bone": "Vertebra C5",
+  "side": "right",
+  "status": "flagged",
+  "flags": [
+   "GAP: median 4 mm off bone",
+   "GAP-MAX: up to 31.8 mm off bone"
+  ],
+  "m": {
+   "spinePts": 16,
+   "gapMedianMm": 4,
+   "gapMaxMm": 31.8,
+   "noSurfaceHitPct": 13,
+   "underSurfacePct": 0,
+   "holes": 4,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 2.3,
+   "holeEntryMaxMm": 2.3,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-sp-odontoid-screw",
+  "name": "C2 Odontoid Anterior 4.0 mm Cannulated Lag Screw",
+  "family": "screw",
+  "region": "spine",
+  "bone": "Axis (C2)",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "holes": 1,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 0.8,
+   "holeEntryMaxMm": 0.8,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-hip-acetab-recon",
+  "name": "Acetabular Posterior Column 3.5 mm Recon Plate",
+  "family": "locking_plate",
+  "region": "hip",
+  "bone": "Hip bone",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "spinePts": 16,
+   "gapMedianMm": 1.5,
+   "gapMaxMm": 2.4,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 6,
+   "holes": 4,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.6,
+   "holeEntryMaxMm": 1.8,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-hip-acetab-recon",
+  "name": "Acetabular Posterior Column 3.5 mm Recon Plate",
+  "family": "locking_plate",
+  "region": "hip",
+  "bone": "Hip bone",
+  "side": "left",
+  "status": "flagged",
+  "flags": [
+   "SCREW-STANDOFF: screws start 22.6 mm from bone"
+  ],
+  "m": {
+   "spinePts": 16,
+   "gapMedianMm": 1.5,
+   "gapMaxMm": 3.6,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 6,
+   "holes": 4,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 22.6,
+   "holeEntryMaxMm": 24.3,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-hip-si-screw",
+  "name": "Percutaneous S1 Iliosacral 7.3 mm Screw",
+  "family": "screw",
+  "region": "hip",
+  "bone": "Sacrum",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "holes": 1,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 0.8,
+   "holeEntryMaxMm": 0.8,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-hip-si-screw",
+  "name": "Percutaneous S1 Iliosacral 7.3 mm Screw",
+  "family": "screw",
+  "region": "hip",
+  "bone": "Sacrum",
+  "side": "left",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "holes": 1,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 0.8,
+   "holeEntryMaxMm": 0.8,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-hip-femoral-im-nail",
+  "name": "Antegrade Femoral Shaft Intramedullary Nail",
+  "family": "im_nail",
+  "region": "hip",
+  "bone": "Femur",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "note": "nail/stem canal position not measurable yet (bone meshes are not watertight; needs canal model)",
+   "holes": 3,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.8,
+   "holeEntryMaxMm": 1.8,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-hip-femoral-im-nail",
+  "name": "Antegrade Femoral Shaft Intramedullary Nail",
+  "family": "im_nail",
+  "region": "hip",
+  "bone": "Femur",
+  "side": "left",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "note": "nail/stem canal position not measurable yet (bone meshes are not watertight; needs canal model)",
+   "holes": 3,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.8,
+   "holeEntryMaxMm": 1.8,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-knee-patella-tbw",
+  "name": "Patella Anterior Locking Mesh & TBW Plate",
+  "family": "locking_plate",
+  "region": "knee",
+  "bone": "Patella",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "spinePts": 16,
+   "gapMedianMm": 1.1,
+   "gapMaxMm": 1.2,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 0,
+   "holes": 4,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.8,
+   "holeEntryMaxMm": 2,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-knee-medial-tp-lcp",
+  "name": "Posteromedial Tibial Plateau Buttress LCP 3.5 mm",
+  "family": "locking_plate",
+  "region": "knee",
+  "bone": "Tibia",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "spinePts": 16,
+   "gapMedianMm": 1.6,
+   "gapMaxMm": 2.1,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 0,
+   "holes": 4,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 3.2,
+   "holeEntryMaxMm": 4.2,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-knee-medial-tp-lcp",
+  "name": "Posteromedial Tibial Plateau Buttress LCP 3.5 mm",
+  "family": "locking_plate",
+  "region": "knee",
+  "bone": "Tibia",
+  "side": "left",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "spinePts": 16,
+   "gapMedianMm": 1.6,
+   "gapMaxMm": 1.9,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 0,
+   "holes": 4,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 3,
+   "holeEntryMaxMm": 3.6,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-ankle-post-mal-lcp",
+  "name": "Posterior Malleolus Volkmann Antiglide Plate 3.5 mm",
+  "family": "locking_plate",
+  "region": "ankle",
+  "bone": "Tibia",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "spinePts": 16,
+   "gapMedianMm": 1.3,
+   "gapMaxMm": 1.3,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 0,
+   "holes": 4,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.4,
+   "holeEntryMaxMm": 1.4,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-ankle-post-mal-lcp",
+  "name": "Posterior Malleolus Volkmann Antiglide Plate 3.5 mm",
+  "family": "locking_plate",
+  "region": "ankle",
+  "bone": "Tibia",
+  "side": "left",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "spinePts": 16,
+   "gapMedianMm": 1.3,
+   "gapMaxMm": 1.4,
+   "noSurfaceHitPct": 0,
+   "underSurfacePct": 0,
+   "holes": 4,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.6,
+   "holeEntryMaxMm": 1.6,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-foot-talus-screws",
+  "name": "Talar Neck Dual 4.0 mm Cannulated Lag Screws",
+  "family": "screw",
+  "region": "foot",
+  "bone": "Talus",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "holes": 2,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 0.8,
+   "holeEntryMaxMm": 0.8,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-foot-talus-screws",
+  "name": "Talar Neck Dual 4.0 mm Cannulated Lag Screws",
+  "family": "screw",
+  "region": "foot",
+  "bone": "Talus",
+  "side": "left",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "holes": 2,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 0.8,
+   "holeEntryMaxMm": 0.8,
+   "holeBicorticalPct": 100
+  }
+ },
+ {
+  "id": "imp-exfix-ankle-delta",
+  "name": "Ankle-Spanning Delta External Fixator",
+  "family": "external_fixator",
+  "region": "ankle",
+  "bone": "Tibia",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "holes": 3,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.4,
+   "holeEntryMaxMm": 1.4,
+   "holeBicorticalPct": 100,
+   "exFixStyle": "delta_ankle"
+  }
+ },
+ {
+  "id": "imp-exfix-ankle-delta",
+  "name": "Ankle-Spanning Delta External Fixator",
+  "family": "external_fixator",
+  "region": "ankle",
+  "bone": "Tibia",
+  "side": "left",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "holes": 3,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.3,
+   "holeEntryMaxMm": 1.4,
+   "holeBicorticalPct": 100,
+   "exFixStyle": "delta_ankle"
+  }
+ },
+ {
+  "id": "imp-exfix-tibial-mono",
+  "name": "Modular Uniplanar Tibial Shaft External Fixator",
+  "family": "external_fixator",
+  "region": "ankle",
+  "bone": "Tibia",
+  "side": "right",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "holes": 4,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.2,
+   "holeEntryMaxMm": 1.4,
+   "holeBicorticalPct": 100,
+   "exFixStyle": "monoplanar"
+  }
+ },
+ {
+  "id": "imp-exfix-tibial-mono",
+  "name": "Modular Uniplanar Tibial Shaft External Fixator",
+  "family": "external_fixator",
+  "region": "ankle",
+  "bone": "Tibia",
+  "side": "left",
+  "status": "ok",
+  "flags": [],
+  "m": {
+   "holes": 4,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.1,
+   "holeEntryMaxMm": 3.4,
+   "holeBicorticalPct": 100,
+   "exFixStyle": "monoplanar"
+  }
+ },
+ {
+  "id": "imp-exfix-knee-span",
+  "name": "Knee-Spanning Damage-Control External Fixator",
+  "family": "external_fixator",
+  "region": "knee",
+  "bone": "Femur",
+  "side": "right",
+  "status": "flagged",
+  "flags": [
+   "ASSEMBLY: \"spanning_knee\" frame built from one bone's holes; other bone(s) not referenced"
+  ],
+  "m": {
+   "holes": 3,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.3,
+   "holeEntryMaxMm": 1.8,
+   "holeBicorticalPct": 100,
+   "exFixStyle": "spanning_knee"
+  }
+ },
+ {
+  "id": "imp-exfix-knee-span",
+  "name": "Knee-Spanning Damage-Control External Fixator",
+  "family": "external_fixator",
+  "region": "knee",
+  "bone": "Femur",
+  "side": "left",
+  "status": "flagged",
+  "flags": [
+   "ASSEMBLY: \"spanning_knee\" frame built from one bone's holes; other bone(s) not referenced"
+  ],
+  "m": {
+   "holes": 3,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 0.9,
+   "holeEntryMaxMm": 1.8,
+   "holeBicorticalPct": 100,
+   "exFixStyle": "spanning_knee"
+  }
+ },
+ {
+  "id": "imp-exfix-pelvis-ant",
+  "name": "Anterior Supra-Acetabular Pelvic External Fixator",
+  "family": "external_fixator",
+  "region": "hip",
+  "bone": "Hip bone",
+  "side": "right",
+  "status": "flagged",
+  "flags": [
+   "ASSEMBLY: \"pelvic_anterior\" frame built from one bone's holes; other bone(s) not referenced"
+  ],
+  "m": {
+   "holes": 3,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.4,
+   "holeEntryMaxMm": 6.8,
+   "holeBicorticalPct": 100,
+   "exFixStyle": "pelvic_anterior"
+  }
+ },
+ {
+  "id": "imp-exfix-pelvis-ant",
+  "name": "Anterior Supra-Acetabular Pelvic External Fixator",
+  "family": "external_fixator",
+  "region": "hip",
+  "bone": "Hip bone",
+  "side": "left",
+  "status": "flagged",
+  "flags": [
+   "ASSEMBLY: \"pelvic_anterior\" frame built from one bone's holes; other bone(s) not referenced"
+  ],
+  "m": {
+   "holes": 3,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 0.4,
+   "holeEntryMaxMm": 1.4,
+   "holeBicorticalPct": 100,
+   "exFixStyle": "pelvic_anterior"
+  }
+ },
+ {
+  "id": "imp-exfix-wrist-span",
+  "name": "Dorsoradial Wrist-Spanning External Fixator",
+  "family": "external_fixator",
+  "region": "wrist",
+  "bone": "Radius",
+  "side": "right",
+  "status": "flagged",
+  "flags": [
+   "ASSEMBLY: \"spanning_wrist\" frame built from one bone's holes; other bone(s) not referenced"
+  ],
+  "m": {
+   "holes": 3,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.5,
+   "holeEntryMaxMm": 2.4,
+   "holeBicorticalPct": 100,
+   "exFixStyle": "spanning_wrist"
+  }
+ },
+ {
+  "id": "imp-exfix-wrist-span",
+  "name": "Dorsoradial Wrist-Spanning External Fixator",
+  "family": "external_fixator",
+  "region": "wrist",
+  "bone": "Radius",
+  "side": "left",
+  "status": "flagged",
+  "flags": [
+   "ASSEMBLY: \"spanning_wrist\" frame built from one bone's holes; other bone(s) not referenced"
+  ],
+  "m": {
+   "holes": 3,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.2,
+   "holeEntryMaxMm": 1.2,
+   "holeBicorticalPct": 100,
+   "exFixStyle": "spanning_wrist"
+  }
+ },
+ {
+  "id": "imp-exfix-elbow-span",
+  "name": "Humero-Ulnar Spanning Elbow External Fixator",
+  "family": "external_fixator",
+  "region": "elbow",
+  "bone": "Humerus",
+  "side": "right",
+  "status": "flagged",
+  "flags": [
+   "ASSEMBLY: \"spanning_elbow\" frame built from one bone's holes; other bone(s) not referenced"
+  ],
+  "m": {
+   "holes": 3,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 1.5,
+   "holeEntryMaxMm": 1.9,
+   "holeBicorticalPct": 100,
+   "exFixStyle": "spanning_elbow"
+  }
+ },
+ {
+  "id": "imp-exfix-elbow-span",
+  "name": "Humero-Ulnar Spanning Elbow External Fixator",
+  "family": "external_fixator",
+  "region": "elbow",
+  "bone": "Humerus",
+  "side": "left",
+  "status": "flagged",
+  "flags": [
+   "ASSEMBLY: \"spanning_elbow\" frame built from one bone's holes; other bone(s) not referenced"
+  ],
+  "m": {
+   "holes": 3,
+   "holeMissPct": 0,
+   "holeEntryMedianMm": 4.2,
+   "holeEntryMaxMm": 11.4,
+   "holeBicorticalPct": 100,
+   "exFixStyle": "spanning_elbow"
+  }
+ }
+]
